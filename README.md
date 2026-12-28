@@ -352,11 +352,18 @@ pnpm --filter @kanso/flowboard dev # Launch FlowBoard Agile SaaS Workspace (http
 pnpm --filter @kanso/taobao dev    # Launch Taobao Storefront Showcase (http://localhost:5188)
 pnpm dev                           # Launch VDOM vs Kanso Arena & 100k VirtualList Workbench
 
+pnpm build                         # Build workspace packages and examples
 pnpm test                          # Run all unit, compiler, UI, router, SSR, HMR & harness tests
 pnpm size                          # Verify < 3 KB runtime & < 2 KB router gzip budgets
 pnpm bench                         # Run reproducible benchmark suite
 pnpm bench:list                    # Field mutation timing and key, binding and DOM counts
+pnpm bench:compiler                # Warm compile times across the example corpus
+pnpm bench:compiler ../baseline    # Optional comparison with another built checkout
+pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm test:browser                  # Run the real browser suite after pnpm build
 ```
+
+The [compiler pipeline](packages/compiler/IR.md) describes the IR, execution order and regression checks.
 
 ---
 

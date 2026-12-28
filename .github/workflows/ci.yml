@@ -42,3 +42,11 @@ jobs:
       - name: Run architecture benchmark smoke check
         run: pnpm bench
 
+      - name: Run compiler benchmark
+        run: pnpm bench:compiler
+
+      - name: Install Playwright engines
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
+
+      - name: Run cross-browser compiler regressions
+        run: pnpm test:browser

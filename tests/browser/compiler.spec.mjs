@@ -1,0 +1,219 @@
+import { expect, test } from '@playwright/test';
+import { buildSync, transformSync } from 'esbuild';
+import { resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { scaffoldKansoProject } from '../../packages/create-kanso/dist/index.js';
+import { compileKanso } from '../../packages/compiler/dist/index.js';
+import * as core from '../../packages/core/dist/index.js';
+import * as runtime from '../../packages/core/dist/runtime.js';
+import { renderToString } from '../../packages/ssr/dist/index.js';
+
+function bundle(contents, resolveDir = process.cwd(), platform = 'browser') {
+  return buildSync({
+    stdin: { contents, resolveDir, loader: 'ts' },
+    alias: {
+      '@kanso/core/runtime': resolve('packages/core/dist/runtime.js'),
+      '@kanso/core': resolve('packages/core/dist/index.js'),
+      '@kanso/ssr': resolve('packages/ssr/dist/index.js'),
+    },
+    bundle: true, write: false, platform, format: platform === 'node' ? 'cjs' : 'iife',
+  }).outputFiles[0].text;
+}
+
+function serverHTML(code) {
+  const mod = { exports: {} };
+  const js = transformSync(code, { loader: 'ts', format: 'cjs' }).code;
+  new Function('module', 'exports', 'require', js)(mod, mod.exports, name =>
+    name === '@kanso/core/runtime' ? runtime : core
+  );
+  try {
+    return renderToString(mod.exports.app);
+  } finally {
+    mod.exports.state.dispose();
+  }
+}
+
+const compiler = bundle(`
+  import { compileKansoBrowser } from './packages/compiler/dist/browser.js';
+  window.compile = compileKansoBrowser;
+`);
+
+async function start(page, source, hydrate = false) {
+  const server = hydrate ? serverHTML(compileKanso(source).code) : '';
+  await page.setContent(`<main>${server}</main>`);
+  if (hydrate) {
+    await page.locator('input').focus();
+    await page.evaluate(() => {
+      window.original = [...document.querySelectorAll('main *')];
+    });
+    await page.addScriptTag({ content: compiler });
+  }
+  // Cross-frontend hydration: Oxc on the server, Sucrase + Acorn inside the page.
+  const result = hydrate
+    ? await page.evaluate(src => {
+      const { code, css, transformed, parseError } = window.compile(src);
+      return { code, css, transformed, parseError };
+    }, source)
+    : compileKanso(source);
+  expect(result.parseError).toBeUndefined();
+  expect(result.transformed).toBe(true);
+  expect(result.code).toContain('_walk(');
+  await page.addStyleTag({ content: result.css });
+  await page.addScriptTag({ content: bundle(result.code + `
+    import { mount } from '@kanso/core';
+    import { hydrate } from '@kanso/ssr';
+    window.stopApp = ${hydrate ? 'hydrate' : 'mount'}(app, document.querySelector('main'));
+    window.state = state;
+  `) });
+}
+
+test.beforeEach(async ({ page }) => {
+  page.on('pageerror', error => { throw error; });
+});
+
+test('browser parser, input composition, select mount order, form and teardown', async ({ page }) => {
+  await start(page, `
+    import { Form, Input, Select, Option, Button, Text, For, model } from '@kanso/core';
+    export const state = model({ choice: 'b', text: 'A', submitted: '', count: 0 });
+    const options = [{id:'a'}, {id:'b'}];
+    export const app = () => Form(
+      'x', '', 'y',
+      Input().attr('name', 'title').value(() => state.text).onInput(v => state.text = v),
+      Select().attr('name', 'option').children(For(options, r => Option(r.id, r.id)))
+        .value(() => state.choice).onChange(v => state.choice = v),
+      Text(() => state.text + state.choice).width(() => state.text.length * 10),
+      Button('Send').type('submit')
+    ).onSubmit(data => {
+      state.count++;
+      state.submitted = data.get('title') + ':' + data.get('option');
+    });
+  `);
+  const input = page.locator('input');
+  await expect(page.locator('select')).toHaveValue('b');
+  await expect(page.locator('p')).toHaveText('Ab');
+  await input.fill('hello');
+  await expect(page.locator('p')).toHaveCSS('width', '50px');
+  await input.dispatchEvent('compositionstart');
+  await input.evaluate(el => {
+    el.value = '世界';
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+  });
+  await expect(page.locator('p')).toHaveText('hellob');
+  await input.dispatchEvent('compositionend');
+  await page.locator('select').selectOption('a');
+  await expect(page.locator('p')).toHaveText('世界a');
+  await page.getByRole('button', { name: 'Send' }).click();
+  expect(await page.evaluate(() => [window.state.submitted, window.state.count])).toEqual(['世界:a', 1]);
+  await page.evaluate(() => { window.stopApp(); window.state.dispose(); });
+  await expect(page.locator('main > *')).toHaveCount(0);
+});
+
+test('real SSR adoption, focus, keyed moves, adjacent slots and event identity', async ({ page }) => {
+  await start(page, `
+    import { model, Column, Input, Text, When, For, Button } from '@kanso/core';
+    export const state = model({ show: true, hits: 0, rows: [{id:1, label:'A'}, {id:2, label:'B'}] });
+    export const app = () => Column(
+      When(state.show, Input()), When(!state.show, Text('off')),
+      For(state.rows, 'id', r => Button(r.label).click(() => state.hits++)),
+      Text(state.hits)
+    );
+  `, true);
+  await expect(page.locator('input')).toBeFocused();
+  expect(await page.evaluate(() => window.original.every((el, i) =>
+    el === document.querySelectorAll('main *')[i]))).toBe(true);
+  await page.evaluate(() => {
+    window.first = document.querySelector('button');
+    window.state.rows.reverse();
+  });
+  await expect(page.locator('button')).toHaveText(['B', 'A']);
+  expect(await page.evaluate(() => document.querySelectorAll('button')[1] === window.first)).toBe(true);
+  await page.getByRole('button', { name: 'A' }).click();
+  await expect(page.locator('p')).toHaveText('1');
+  await page.evaluate(() => { window.state.show = false; window.state.rows[0].label = 'C'; });
+  await expect(page.locator('main')).toHaveText('offCA1');
+  await page.evaluate(() => { window.stopApp(); window.state.dispose(); });
+  await expect(page.locator('main > *')).toHaveCount(0);
+});
+
+test('hydrates an empty nested list and grows from zero to one and many rows', async ({ page }) => {
+  await start(page, `
+    import { model, Column, Input, Text, When, For } from '@kanso/core';
+    export const state = model({ show: true, rows: [], tail: 'end' });
+    export const app = () => Column(Input(),
+      When(state.show, Column(For(state.rows, r => Column(When(r.visible, Text(r.label)))))),
+      Text(state.tail)
+    );
+  `, true);
+  await expect(page.locator('main')).toHaveText('end');
+  await page.evaluate(() => window.state.rows.push({ id: 1, label: 'A', visible: true }));
+  await expect(page.locator('main')).toHaveText('Aend');
+  await page.evaluate(() => {
+    window.state.rows.unshift({ id: 2, label: 'B', visible: true });
+    window.state.tail = '!';
+  });
+  await expect(page.locator('main')).toHaveText('BA!');
+  await page.evaluate(() => { window.state.rows[0].visible = false; });
+  await expect(page.locator('main')).toHaveText('A!');
+  await page.evaluate(() => { window.state.show = false; });
+  await expect(page.locator('main')).toHaveText('!');
+  await expect(page.locator('input')).toBeFocused();
+  expect(await page.evaluate(() => window.original.at(-1) === document.querySelector('p'))).toBe(true);
+  await page.evaluate(() => { window.stopApp(); window.state.dispose(); });
+  await expect(page.locator('main > *')).toHaveCount(0);
+});
+
+test('a field edit in 10,000 keyed rows writes one node and visits no keys', async ({ page }) => {
+  await start(page, `
+    import { model, Column, Text, For } from '@kanso/core';
+    export const state = model({ rows: Array.from({length:10000}, (_,id) => ({ id, score:0 })) });
+    const counts = window.counts = { keys: 0, bindings: 0 };
+    const key = row => { counts.keys++; return row.id; };
+    const label = row => { counts.bindings++; return row.score; };
+    export const app = () => Column(For(state.rows, key, row => Text(label(row))));
+  `);
+  expect(await page.evaluate(() => {
+    const list = document.querySelector('main > div');
+    const row = list.children[5000];
+    const observer = new MutationObserver(() => {});
+    observer.observe(list, { subtree: true, childList: true, characterData: true });
+    const before = { ...window.counts };
+    window.state.rows[5000].score = 42;
+    const writes = observer.takeRecords();
+    observer.disconnect();
+    const result = [list.children.length, before.keys, before.bindings,
+      window.counts.keys - before.keys, window.counts.bindings - before.bindings,
+      writes.length, writes[0]?.target === row.firstChild, row.textContent, row === list.children[5000]];
+    window.stopApp();
+    window.state.dispose();
+    return result;
+  })).toEqual([10000, 10000, 10000, 0, 1, 1, true, '42', true]);
+});
+
+test('the generated SSR starter hydrates its island on the first pointer interaction', async ({ page }, info) => {
+  const targetDir = info.outputPath('island-demo');
+  scaffoldKansoProject({ template: 'ssr', targetDir });
+  const src = resolve(targetDir, 'src');
+  const read = file => readFileSync(resolve(src, file), 'utf8');
+  const shared = compileKanso(read('shared.ts'), 'shared.ts');
+  expect(shared.transformed).toBe(true);
+  writeFileSync(resolve(src, 'shared.ts'), shared.code);
+
+  // Build isolated server and client bundles from the generated entry points.
+  const server = { exports: {} };
+  new Function('module', 'exports', bundle(read('entry-server.ts'), src, 'node'))(server, server.exports);
+  const { html, stateScript } = server.exports.renderRequest();
+  await page.setContent(`<main>${html}</main>${stateScript}`);
+  await page.addStyleTag({ content: shared.css });
+  await page.evaluate(() => { window.initialButton = document.querySelector('button'); });
+  await page.addScriptTag({ content: bundle(read('entry-client.ts'), src) });
+
+  const island = page.locator('[data-kanso-island="counter"]');
+  await expect(island).not.toHaveAttribute('data-kanso-hydrated', 'true');
+  await expect(island).toContainText('Island Hits: 1');
+  await island.getByRole('button').click();
+  await expect(island).toHaveAttribute('data-kanso-hydrated', 'true');
+  await expect(island).toContainText('Island Hits: 2');
+  expect(await page.evaluate(() => window.initialButton === document.querySelector('button'))).toBe(true);
+  await island.getByRole('button').click();
+  await expect(island).toContainText('Island Hits: 3');
+});

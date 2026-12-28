@@ -14,9 +14,12 @@
     "typecheck": "pnpm -r typecheck",
     "size": "node scripts/measure-size.mjs",
     "bench": "node scripts/benchmark.mjs",
-    "bench:list": "node scripts/benchmark-list.mjs"
+    "bench:list": "node scripts/benchmark-list.mjs",
+    "test:browser": "playwright test",
+    "bench:compiler": "node scripts/benchmark-compiler.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.62.1",
     "esbuild": "^0.25.0",
     "happy-dom": "^17.4.4",
     "magic-string": "^0.30.17",
