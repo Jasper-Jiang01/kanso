@@ -1,0 +1,422 @@
+import {
+  RENDER_SYMBOL,
+  _attr,
+  _on,
+  _style,
+  _text,
+  type Renderable,
+  type RenderableObject,
+} from './dom';
+import {
+  toCssSize,
+  type AlignToken,
+  type JustifyToken,
+  type SurfaceToken,
+  type ToneToken,
+  type VariantToken,
+} from './styles';
+
+export type MaybeReactive<T> = T | (() => T);
+
+export interface LayoutOptions {
+  gap?: number | string;
+  pad?: number | string;
+  align?: AlignToken;
+  justify?: JustifyToken;
+  wrap?: boolean;
+  cols?: number | string;
+}
+
+type Mod = { kind: string; val: unknown };
+
+export class ViewBuilder implements RenderableObject {
+  private _tag: string;
+  private _baseClass: string;
+  private _content: MaybeReactive<string | number> | undefined;
+  private _opts: LayoutOptions;
+  private _mods: Mod[] = [];
+  private _children: Renderable[] = [];
+  private _src: MaybeReactive<string> | undefined;
+
+  constructor(
+    tag: string,
+    baseClass: string,
+    opts: LayoutOptions = {},
+    content?: MaybeReactive<string | number>,
+    src?: MaybeReactive<string>
+  ) {
+    this._tag = tag;
+    this._baseClass = baseClass;
+    this._opts = opts;
+    this._content = content;
+    this._src = src;
+  }
+
+  as(tag: string): this {
+    this._tag = tag;
+    return this;
+  }
+  gap(v: number | string): this {
+    this._mods.push({ kind: 'gap', val: v });
+    return this;
+  }
+  pad(v: number | string): this {
+    this._mods.push({ kind: 'pad', val: v });
+    return this;
+  }
+  padX(v: number | string): this {
+    this._mods.push({ kind: 'padX', val: v });
+    return this;
+  }
+  padY(v: number | string): this {
+    this._mods.push({ kind: 'padY', val: v });
+    return this;
+  }
+  width(v: number | string): this {
+    this._mods.push({ kind: 'width', val: v });
+    return this;
+  }
+  height(v: number | string): this {
+    this._mods.push({ kind: 'height', val: v });
+    return this;
+  }
+  maxWidth(v: number | string): this {
+    this._mods.push({ kind: 'maxWidth', val: v });
+    return this;
+  }
+  maxHeight(v: number | string): this {
+    this._mods.push({ kind: 'maxHeight', val: v });
+    return this;
+  }
+  scrollY(): this {
+    this._mods.push({ kind: 'scrollY', val: true });
+    return this;
+  }
+  size(v: number | string): this {
+    this._mods.push({ kind: 'size', val: v });
+    return this;
+  }
+  grow(v = true): this {
+    this._mods.push({ kind: 'grow', val: v });
+    return this;
+  }
+  align(v: AlignToken): this {
+    this._mods.push({ kind: 'align', val: v });
+    return this;
+  }
+  justify(v: JustifyToken): this {
+    this._mods.push({ kind: 'justify', val: v });
+    return this;
+  }
+  wrap(v = true): this {
+    this._mods.push({ kind: 'wrap', val: v });
+    return this;
+  }
+  surface(v: SurfaceToken): this {
+    this._mods.push({ kind: 'surface', val: v });
+    return this;
+  }
+  tone(v: MaybeReactive<ToneToken>): this {
+    this._mods.push({ kind: 'tone', val: v });
+    return this;
+  }
+  variant(v: VariantToken): this {
+    this._mods.push({ kind: 'variant', val: v });
+    return this;
+  }
+  bg(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'bg', val: v });
+    return this;
+  }
+  color(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'color', val: v });
+    return this;
+  }
+  radius(v: number | string): this {
+    this._mods.push({ kind: 'radius', val: v });
+    return this;
+  }
+  round(v: 'full' | number = 'full'): this {
+    this._mods.push({ kind: 'round', val: v });
+    return this;
+  }
+  border(v = '1px solid var(--k-border)'): this {
+    this._mods.push({ kind: 'border', val: v });
+    return this;
+  }
+  font(v: number | string): this {
+    this._mods.push({ kind: 'font', val: v });
+    return this;
+  }
+  bold(v = true): this {
+    this._mods.push({ kind: 'bold', val: v });
+    return this;
+  }
+  mono(v = true): this {
+    this._mods.push({ kind: 'mono', val: v });
+    return this;
+  }
+  opacity(v: MaybeReactive<number>): this {
+    this._mods.push({ kind: 'opacity', val: v });
+    return this;
+  }
+  heading(level: 1 | 2 | 3 = 2): this {
+    this._tag = `h${level}`;
+    this._mods.push({ kind: 'heading', val: level });
+    return this;
+  }
+  center(): this {
+    this._mods.push({ kind: 'marginX', val: 'auto' });
+    return this;
+  }
+  tabular(): this {
+    this._mods.push({ kind: 'tabular', val: true });
+    return this;
+  }
+  placeholder(v: string): this {
+    this._mods.push({ kind: 'placeholder', val: v });
+    return this;
+  }
+  value(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'value', val: v });
+    return this;
+  }
+  disabled(v: MaybeReactive<boolean>): this {
+    this._mods.push({ kind: 'disabled', val: v });
+    return this;
+  }
+  alt(v: string): this {
+    this._mods.push({ kind: 'alt', val: v });
+    return this;
+  }
+  aria(name: string, v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'aria', val: [name, v] });
+    return this;
+  }
+  id(v: string): this {
+    this._mods.push({ kind: 'id', val: v });
+    return this;
+  }
+  class(v: string): this {
+    this._mods.push({ kind: 'class', val: v });
+    return this;
+  }
+  onPress(fn: (e: MouseEvent) => void): this {
+    this._mods.push({ kind: 'onPress', val: fn });
+    return this;
+  }
+  onInput(fn: (value: string, e: Event) => void): this {
+    this._mods.push({ kind: 'onInput', val: fn });
+    return this;
+  }
+  onKeyDown(fn: (e: KeyboardEvent) => void): this {
+    this._mods.push({ kind: 'onKeyDown', val: fn });
+    return this;
+  }
+  children(...items: Renderable[]): this {
+    this._children.push(...items);
+    return this;
+  }
+
+  // Uncompiled runtime fallback DOM creation (1:1 semantics with compiled output)
+  [RENDER_SYMBOL](): Node {
+    const el = document.createElement(this._tag);
+    if (this._baseClass) el.classList.add(this._baseClass);
+
+    const o = this._opts;
+    if (o.gap !== undefined) el.style.gap = toCssSize(o.gap);
+    if (o.pad !== undefined) el.style.padding = toCssSize(o.pad);
+    if (o.align) el.classList.add(`k-al-${o.align}`);
+    if (o.justify) el.classList.add(`k-ju-${o.justify}`);
+    if (o.wrap) el.classList.add('k-wrap');
+    if (o.cols !== undefined) {
+      el.style.gridTemplateColumns =
+        typeof o.cols === 'number' ? `repeat(${o.cols}, minmax(0, 1fr))` : o.cols;
+    }
+
+    if (this._src !== undefined) {
+      if (typeof this._src === 'function') {
+        _attr(el, 'src', this._src);
+      } else {
+        el.setAttribute('src', this._src);
+      }
+    }
+
+    if (this._content !== undefined) {
+      if (typeof this._content === 'function') {
+        const t = document.createTextNode('');
+        el.appendChild(t);
+        _text(t, this._content);
+      } else {
+        el.textContent = String(this._content);
+      }
+    }
+
+    for (const m of this._mods) {
+      const v = m.val;
+      switch (m.kind) {
+        case 'gap':
+          el.style.gap = toCssSize(v as number | string);
+          break;
+        case 'pad':
+          el.style.padding = toCssSize(v as number | string);
+          break;
+        case 'padX':
+          el.style.paddingLeft = el.style.paddingRight = toCssSize(v as number | string);
+          break;
+        case 'padY':
+          el.style.paddingTop = el.style.paddingBottom = toCssSize(v as number | string);
+          break;
+        case 'width':
+          el.style.width = toCssSize(v as number | string);
+          break;
+        case 'height':
+          el.style.height = toCssSize(v as number | string);
+          break;
+        case 'maxWidth':
+          el.style.maxWidth = toCssSize(v as number | string);
+          break;
+        case 'maxHeight':
+          el.style.maxHeight = toCssSize(v as number | string);
+          break;
+        case 'scrollY':
+          el.style.overflowY = 'auto';
+          break;
+        case 'size':
+          el.style.width = el.style.height = toCssSize(v as number | string);
+          break;
+        case 'grow':
+          if (v) el.classList.add('k-grow');
+          break;
+        case 'align':
+          el.classList.add(`k-al-${v as string}`);
+          break;
+        case 'justify':
+          el.classList.add(`k-ju-${v as string}`);
+          break;
+        case 'wrap':
+          if (v) el.classList.add('k-wrap');
+          break;
+        case 'surface':
+          el.classList.add(`k-s-${v as string}`);
+          break;
+        case 'tone':
+          if (typeof v === 'function') {
+            _style(el, 'color', () => {
+              const t = (v as () => ToneToken)();
+              return t === 'default' ? 'var(--k-text)' : `var(--k-${t})`;
+            });
+          } else {
+            el.classList.add(`k-t-${v as string}`);
+          }
+          break;
+        case 'variant':
+          el.classList.add(`k-v-${v as string}`);
+          break;
+        case 'bg':
+          if (typeof v === 'function') _style(el, 'background', v as () => string);
+          else el.style.background = v as string;
+          break;
+        case 'color':
+          if (typeof v === 'function') _style(el, 'color', v as () => string);
+          else el.style.color = v as string;
+          break;
+        case 'radius':
+          el.style.borderRadius = toCssSize(v as number | string);
+          break;
+        case 'round':
+          if (v === 'full') el.classList.add('k-round-full');
+          else el.style.borderRadius = toCssSize(v as number);
+          break;
+        case 'border':
+          el.style.border = v as string;
+          break;
+        case 'font':
+          el.style.fontSize = toCssSize(v as number | string);
+          break;
+        case 'bold':
+          if (v) el.classList.add('k-bold');
+          break;
+        case 'mono':
+          if (v) el.classList.add('k-mono');
+          break;
+        case 'opacity':
+          if (typeof v === 'function') _style(el, 'opacity', () => String((v as () => number)()));
+          else el.style.opacity = String(v);
+          break;
+        case 'heading':
+          el.classList.add(`k-h${v as number}`);
+          break;
+        case 'marginX':
+          el.style.marginLeft = el.style.marginRight = v as string;
+          break;
+        case 'tabular':
+          el.style.fontVariantNumeric = 'tabular-nums';
+          break;
+        case 'placeholder':
+          el.setAttribute('placeholder', v as string);
+          break;
+        case 'value':
+          if (typeof v === 'function') _attr(el, 'value', v as () => string);
+          else (el as HTMLInputElement).value = v as string;
+          break;
+        case 'disabled':
+          if (typeof v === 'function') _attr(el, 'disabled', v as () => boolean);
+          else (el as HTMLButtonElement).disabled = Boolean(v);
+          break;
+        case 'alt':
+          el.setAttribute('alt', v as string);
+          break;
+        case 'aria': {
+          const [name, val] = v as [string, MaybeReactive<string>];
+          const attr = `aria-${name}`;
+          if (typeof val === 'function') _attr(el, attr, val);
+          else el.setAttribute(attr, val);
+          break;
+        }
+        case 'id':
+          el.id = v as string;
+          break;
+        case 'class':
+          for (const c of (v as string).split(/\s+/)) {
+            if (c) el.classList.add(c);
+          }
+          break;
+        case 'onPress':
+          _on(el, 'click', v as EventListener);
+          break;
+        case 'onInput':
+          _on(el, 'input', (e) => (v as (val: string, e: Event) => void)((e.target as HTMLInputElement).value, e));
+          break;
+        case 'onKeyDown':
+          _on(el, 'keydown', v as EventListener);
+          break;
+      }
+    }
+
+    for (const child of this._children) {
+      if (child == null || child === false || child === true) continue;
+      if (child instanceof Node) el.appendChild(child);
+      else if (typeof child === 'object' && RENDER_SYMBOL in child) el.appendChild(child[RENDER_SYMBOL]());
+      else el.appendChild(document.createTextNode(String(child)));
+    }
+
+    return el;
+  }
+}
+
+export const Column = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-col', opts);
+export const Row = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-row', opts);
+export const Stack = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-stack', opts);
+export const Grid = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-grid', opts);
+export const Box = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-box', opts);
+export const Text = (content: MaybeReactive<string | number>): ViewBuilder =>
+  new ViewBuilder('p', 'k-text', {}, content);
+export const Badge = (content: MaybeReactive<string | number>): ViewBuilder =>
+  new ViewBuilder('span', 'k-badge', {}, content);
+export const Button = (label: MaybeReactive<string | number>): ViewBuilder =>
+  new ViewBuilder('button', 'k-btn', {}, label);
+export const Input = (): ViewBuilder => new ViewBuilder('input', 'k-input');
+export const Image = (src: MaybeReactive<string>): ViewBuilder =>
+  new ViewBuilder('img', 'k-img', {}, undefined, src);
+export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');

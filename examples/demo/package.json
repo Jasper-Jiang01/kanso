@@ -1,0 +1,18 @@
+{
+  "name": "@kanso/demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@kanso/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@kanso/vite-plugin": "workspace:*"
+  }
+}
