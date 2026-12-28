@@ -55,6 +55,7 @@ export interface RouterOptions {
   mode?: RouterMode;
   initialUrl?: string;
   fallback?: () => Renderable;
+  viewTransition?: boolean;
 }
 
 export interface Router {
@@ -195,19 +196,43 @@ export function createRouter(options: RouterOptions): Router {
       }
     }
 
-    batch(() => {
-      pathSig.set(nextPath);
-      searchSig.set(nextSearch);
-    });
+    const commitSignals = () => {
+      batch(() => {
+        pathSig.set(nextPath);
+        searchSig.set(nextSearch);
+      });
+    };
+
+    const doc =
+      options.viewTransition && typeof document !== 'undefined'
+        ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
+        : undefined;
+    if (doc && typeof doc.startViewTransition === 'function') {
+      doc.startViewTransition(commitSignals);
+    } else {
+      commitSignals();
+    }
   };
 
   const syncFromWindow = () => {
     const [nextPath, nextSearch] = splitUrl(readCurrentUrl());
     firePreload(nextPath, nextSearch);
-    batch(() => {
-      pathSig.set(nextPath);
-      searchSig.set(nextSearch);
-    });
+    const commitSignals = () => {
+      batch(() => {
+        pathSig.set(nextPath);
+        searchSig.set(nextSearch);
+      });
+    };
+
+    const doc =
+      options.viewTransition && typeof document !== 'undefined'
+        ? (document as Document & { startViewTransition?: (cb: () => void) => unknown })
+        : undefined;
+    if (doc && typeof doc.startViewTransition === 'function') {
+      doc.startViewTransition(commitSignals);
+    } else {
+      commitSignals();
+    }
   };
 
   let cleanupWindow: (() => void) | null = null;

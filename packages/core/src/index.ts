@@ -1,6 +1,23 @@
 export * from './runtime.js';
+export { _hyd } from './dom.js';
 export { model, type Resource, type ResourceStatus, type ModelBlueprint } from './model.js';
+export {
+  createToken,
+  provide,
+  inject,
+  type ContextToken,
+  type ContextToken as ScopeToken,
+} from './context.js';
 export * from './primitives.js';
+export {
+  RawHTML,
+  Catch,
+  defineElement,
+  Portal,
+  withViewTransition,
+  onExit,
+  type ExitHook,
+} from './interop.js';
 export {
   getTheme,
   setTheme,

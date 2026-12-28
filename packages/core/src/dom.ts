@@ -1,4 +1,5 @@
 import {
+  _ex,
   createChildOwner,
   createEffect,
   createRoot,
@@ -30,9 +31,24 @@ export type Renderable =
 
 const composingSet = new WeakSet<Element>();
 
+// Minimal non-destructive hydration cursor (null during normal client mount & SSR)
+let hCur: Node | null = null;
+export const _getH = (): Node | null => hCur;
+export const _setH = (n: Node | null): Node | null => {
+  const p = hCur;
+  hCur = n;
+  return p;
+};
+export const _hyd = _setH;
+
 export function _tpl(html: string): () => Node {
   let d: unknown, c: Node;
   return () => {
+    if (hCur && hCur.nodeType === 1) {
+      const el = hCur;
+      hCur = el.nextSibling;
+      return el;
+    }
     if (d !== document) {
       d = document;
       const t = document.createElement('template');
@@ -46,9 +62,10 @@ export function _tpl(html: string): () => Node {
 export function _walk(root: Node, path: number[]): Node {
   let cur = root;
   for (let i = 0; i < path.length; i++) {
-    let ch = cur.firstChild!;
-    for (let s = path[i]; s-- > 0; ) ch = ch.nextSibling!;
-    cur = ch;
+    let ch = cur.firstChild;
+    if (!ch) ch = cur.appendChild(document.createTextNode(''));
+    for (let s = path[i]; s-- > 0; ) ch = ch!.nextSibling!;
+    cur = ch!;
   }
   return cur;
 }
@@ -101,7 +118,7 @@ export const _input = (el: Element, fn: (value: string, e: Event) => void): void
   });
 };
 
-function toNodes(v: Renderable): Node[] {
+export function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
   if (v instanceof DocumentFragment) return [...v.childNodes];
   if (v instanceof Node) return [v];
@@ -111,81 +128,74 @@ function toNodes(v: Renderable): Node[] {
 }
 
 const rm = (n: Node) => n.parentNode?.removeChild(n);
+const cmt = () => document.createComment('');
 
 const ins = (p: Node | null, nodes: Node[], a: Node) => {
   if (p) for (let i = 0; i < nodes.length; i++) p.insertBefore(nodes[i], a);
 };
 
-const fragAnchor = () => {
+export const _fragAnchor = () => {
   const f = document.createDocumentFragment();
-  return [f, f.appendChild(document.createComment(''))] as const;
+  return [f, f.appendChild(cmt())] as const;
 };
 
-function createSwapper(anchor: Comment) {
+const noH = <T>(fn: () => T): T => {
+  const s = _hyd(null);
+  try {
+    return fn();
+  } finally {
+    _hyd(s);
+  }
+};
+
+const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
+  const snap = !imm && o && _ex ? list.slice() : null;
+  if (!snap || !_ex!(o!, () => snap.forEach(rm))) list.forEach(rm);
+  if (o) disposeOwner(o);
+};
+
+export function _createSwapper(anchor: Comment) {
   let owner: Owner | null = null;
   let nodes: Node[] = [];
-  const clear = () => {
-    if (owner) disposeOwner(owner);
+  const clear = (imm?: boolean) => {
+    if (owner || nodes.length) leaveNodes(owner, nodes, imm);
     owner = null;
-    nodes.forEach(rm);
     nodes = [];
   };
-  onCleanup(clear);
+  onCleanup(() => clear(true));
   return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
     if (!fn) return;
     let aborted = false;
-    owner = createChildOwner(
-      undefined,
-      eh &&
-        ((e) => {
-          aborted = true;
-          clear();
-          eh(e);
-        })
-    );
-    try {
-      const built = runWithOwner(owner, () => toNodes(fn()));
-      if (!aborted) ins(anchor.parentNode, (nodes = built), anchor);
-    } catch (err) {
-      const cur = owner;
-      if (!eh) clear();
-      handleError(err, cur);
-    }
+    noH(() => {
+      owner = createChildOwner(
+        undefined,
+        eh &&
+          ((e) => {
+            aborted = true;
+            clear(true);
+            eh(e);
+          })
+      );
+      try {
+        const built = runWithOwner(owner, () => toNodes(fn()));
+        if (!aborted) ins(anchor.parentNode, (nodes = built), anchor);
+      } catch (err) {
+        const cur = owner;
+        if (!eh) clear(true);
+        handleError(err, cur);
+      }
+    });
   };
 }
 
 export function _mount(anchor: Comment, value: Renderable | (() => Renderable)): void {
   if (typeof value === 'function') {
-    const swap = createSwapper(anchor);
+    const swap = _createSwapper(anchor);
     createEffect(() => swap(value));
   } else {
-    ins(anchor.parentNode, toNodes(value), anchor);
+    noH(() => ins(anchor.parentNode, toNodes(value), anchor));
   }
-}
-
-export const RawHTML = (factory: () => Node): RenderableObject => ({
-  [RENDER_SYMBOL]: factory,
-});
-
-export function Catch(
-  tryRender: () => Renderable,
-  fallback: (err: Error, reset: () => void) => Renderable
-): RenderableObject {
-  return {
-    [RENDER_SYMBOL]() {
-      const [frag, anchor] = fragAnchor();
-      const errSig = createSignal<Error | null>(null);
-      const swap = createSwapper(anchor);
-      const reset = () => errSig.set(null);
-      createEffect(() => {
-        const e = errSig();
-        if (e) swap(() => fallback(e, reset));
-        else swap(tryRender, (caught) => errSig.set(caught));
-      });
-      return frag;
-    },
-  };
 }
 
 export interface ResourceBranches<T> {
@@ -207,8 +217,8 @@ export function Match<T>(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const [frag, anchor] = fragAnchor();
-      const swap = createSwapper(anchor);
+      const [frag, anchor] = _fragAnchor();
+      const swap = _createSwapper(anchor);
       createEffect(() => {
         if (typeof src === 'function') {
           const b = br as BooleanBranches;
@@ -230,40 +240,32 @@ export function Match<T>(
   };
 }
 
-// Longest Increasing Subsequence (returns indices into `arr`)
-function computeLIS(arr: Int32Array): number[] {
-  const res: number[] = [];
-  const p = new Int32Array(arr.length);
-  for (let i = 0; i < arr.length; i++) {
-    const val = arr[i];
-    if (val < 0) continue;
-    if (!res.length || arr[res[res.length - 1]] < val) {
-      p[i] = res.length ? res[res.length - 1] : -1;
-      res.push(i);
-    } else {
-      let lo = 0, hi = res.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (arr[res[mid]] < val) lo = mid + 1;
-        else hi = mid;
-      }
-      if (val < arr[res[lo]]) {
-        if (lo) p[i] = res[lo - 1];
-        res[lo] = i;
-      }
+function computeLIS(a: Int32Array): number[] {
+  const r: number[] = [],
+    p = new Int32Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i];
+    if (v < 0) continue;
+    let lo = 0,
+      hi = r.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (a[r[m]] < v) lo = m + 1;
+      else hi = m;
+    }
+    if (lo === r.length || v < a[r[lo]]) {
+      if (lo) p[i] = r[lo - 1];
+      r[lo] = i;
     }
   }
-  for (let k = res.length, last = k ? res[k - 1] : -1; k-- > 0; ) {
-    res[k] = last;
-    last = p[last];
-  }
-  return res;
+  for (let k = r.length, l = k ? r[k - 1] : -1; k--; l = p[l]) r[k] = l;
+  return r;
 }
 
 interface ListEntry<T> {
   k: string | number;
   o: Owner;
-  n: Node[]; // supports single node AND multi-node fragments!
+  n: Node[];
   x: Signal<T>;
   i: Signal<number>;
   j: number;
@@ -276,10 +278,10 @@ export function List<T>(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const [frag, anchor] = fragAnchor();
+      const [frag, anchor] = _fragAnchor();
       let old: ListEntry<T>[] = [];
       let oldMap = new Map<string | number, ListEntry<T>>();
-      const drop = (e: ListEntry<T>) => (e.n.forEach(rm), disposeOwner(e.o));
+      const drop = (e: ListEntry<T>, imm?: boolean) => leaveNodes(e.o, e.n, imm);
 
       createEffect(() => {
         const items = itemsFn();
@@ -289,27 +291,29 @@ export function List<T>(
         const nextMap = new Map<string | number, ListEntry<T>>();
         const map = new Int32Array(len);
 
-        for (let i = 0; i < len; i++) {
-          const item = items[i];
-          const k = keyFn(item, i);
-          let e = oldMap.get(k);
-          if (e) {
-            e.x.set(item);
-            e.i.set(i);
-            map[i] = e.j;
-          } else {
-            const o = createChildOwner();
-            const x = createSignal(item);
-            const idx = createSignal(i);
-            const built = runWithOwner(o, () => toNodes(renderItem(x, idx)));
-            const n = built.length ? built : [document.createComment('')];
-            e = { k, o, n, x, i: idx, j: i };
-            map[i] = -1;
+        noH(() => {
+          for (let i = 0; i < len; i++) {
+            const item = items[i];
+            const k = keyFn(item, i);
+            let e = oldMap.get(k);
+            if (e) {
+              e.x.set(item);
+              e.i.set(i);
+              map[i] = e.j;
+            } else {
+              const o = createChildOwner();
+              const x = createSignal(item);
+              const idx = createSignal(i);
+              const built = runWithOwner(o, () => toNodes(renderItem(x, idx)));
+              const n = built.length ? built : [cmt()];
+              e = { k, o, n, x, i: idx, j: i };
+              map[i] = -1;
+            }
+            e.j = i;
+            next[i] = e;
+            nextMap.set(k, e);
           }
-          e.j = i;
-          next[i] = e;
-          nextMap.set(k, e);
-        }
+        });
 
         for (const e of old) if (!nextMap.has(e.k)) drop(e);
 
@@ -328,7 +332,7 @@ export function List<T>(
       });
 
       onCleanup(() => {
-        old.forEach(drop);
+        old.forEach((e) => drop(e, true));
         old = [];
         oldMap.clear();
       });
@@ -344,10 +348,11 @@ export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Render
   const fn = render ? () => render(mOrFn as M) : (mOrFn as () => Renderable);
   return (): RenderableObject => ({
     [RENDER_SYMBOL]() {
-      const nodes = toNodes(fn());
+      const o = createChildOwner();
+      const nodes = runWithOwner(o, () => toNodes(fn()));
       if (nodes.length === 1) return nodes[0];
       const f = document.createDocumentFragment();
-      nodes.forEach((n) => f.appendChild(n));
+      f.append(...nodes);
       return f;
     },
   });
@@ -368,25 +373,10 @@ export function mount(
       dispose();
     };
     const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
-    nodes.forEach((n) => container.appendChild(n));
+    nodes.forEach((n) => {
+      if (n.parentNode !== container) container.appendChild(n);
+    });
     onCleanup(() => nodes.forEach(rm));
   });
   return (host._kd = disposeRoot);
-}
-
-export function defineElement(tagName: string, viewFn: () => Renderable): void {
-  if (customElements.get(tagName)) return;
-  customElements.define(
-    tagName,
-    class extends HTMLElement {
-      private d: (() => void) | null = null;
-      connectedCallback() {
-        this.d ??= mount(viewFn, this);
-      }
-      disconnectedCallback() {
-        this.d?.();
-        this.d = null;
-      }
-    }
-  );
 }

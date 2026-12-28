@@ -1,0 +1,100 @@
+# Kanso — AI & LLM Reference Specification (llms.txt)
+
+> Zero-JSX, Zero-HTML-Template, Compile-First TypeScript Frontend Architecture (< 3 KB gzipped runtime).
+
+## 1. The 4 Iron Rules for Generating Kanso Code
+
+1. **Pure `.ts` Only (Zero JSX / Zero HTML Templates)**: Never write `.tsx`, `.jsx`, `<div>`, or separate CSS layout files. Express UI via `@kanso/core` spatial primitives and chained modifiers.
+2. **Static Value vs Reactive Arrow (`() => ...`)**:
+   - Static constants pass directly: `Text('Title').pad(16).tone('muted')`
+   - Any value reading reactive state MUST be wrapped in an arrow function: `Text(() => m.count)`, `.value(() => m.query)`, `.disabled(() => m.saving)`, `.tone(() => m.ok ? 'success' : 'danger')`.
+   - NEVER pass `Text(m.count)` unwrapped (`@kanso/compiler` emits a compile-time lint warning).
+3. **State Lives Outside Views (`model`)**:
+   - Views (`view(...)`) execute **strictly once** (Run-Once Setup). Never put business state, `useState`, or `useEffect` inside views.
+   - Define state, `.derived()`, `.resource()` (with built-in `AbortSignal`), and `.actions()` in `model({...})`.
+   - For local/ephemeral instance state (drafts, modals), call `const local = MyBlueprint.create({ ... })`.
+4. **Lexical Scope Injection (Zero `<Provider>` Tags)**:
+   - Share scoped models/configs across deep view hierarchies using `createToken`, `provide(token, val)`, and `inject(token)` inside `view(...)` setup functions.
+
+## 2. Core API Reference (`@kanso/core`)
+
+### State Graph (`model`)
+```ts
+import { model } from '@kanso/core';
+
+export const OrderModel = model({
+  qty: 1,
+  itemId: 'sku-1',
+})
+  .derived((s) => ({
+    subtotal: () => s.qty * 120,
+  }))
+  .resource('item', (s) => s.itemId, async (id, { signal }) => {
+    const r = await fetch(`/api/items/${id}`, { signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json() as Promise<{ name: string; stock: number }>;
+  })
+  .actions((s) => ({
+    inc: () => { s.qty++; },
+    setItem: (id: string) => { s.itemId = id; },
+  }));
+```
+
+### Spatial & Form Primitives
+- Containers: `Column(opts?)`, `Row(opts?)`, `Grid(opts?)`, `Stack(opts?)`, `Box(opts?)`, `Form(opts?)`
+  - `opts`: `{ gap?: number | string, pad?: number | string, align?: 'start'|'center'|'end'|'stretch', justify?: 'start'|'center'|'end'|'between', wrap?: boolean, cols?: number | string }`
+- Content & Controls: `Text(val)`, `Badge(val)`, `Button(label)`, `Input()`, `Textarea()`, `Select()`, `Option(value, label)`, `Checkbox()`, `Label(text?)`, `Image(src)`, `Divider()`
+- Chained Modifiers:
+  - Spacing/Size: `.gap(n)`, `.pad(n)`, `.padX(n)`, `.padY(n)`, `.width(v)`, `.height(v)`, `.maxWidth(v)`, `.maxHeight(v)`, `.size(v)`, `.grow()`, `.center()`, `.scrollY()`
+  - Visual Tokens: `.surface('card'|'panel'|'subtle'|'elevated')`, `.tone('default'|'muted'|'primary'|'danger'|'success' | (() => ...))`, `.variant('primary'|'secondary'|'ghost'|'danger')`, `.radius(n)`, `.round('full')`, `.border()`, `.font(px)`, `.bold()`, `.mono()`, `.tabular()`, `.heading(1|2|3)`
+  - Interactive & Responsive (AOT Atomic CSS): `.hover({ bg, color, borderColor, opacity, scale, translateY })`, `.focus({...})`, `.active({...})`, `.sm({ cols, gap, pad, direction, hide })`, `.md({...})`, `.lg({...})`
+  - Form & A11y: `.name('field')`, `.type('submit'|'email'|...)`, `.placeholder('...')`, `.rows(3)`, `.value(() => s.val)`, `.checked(() => s.ok)`, `.disabled(() => s.busy)`, `.aria('label', '...')`, `.as('section'|'nav'|'main')`
+  - Events: `.onPress((e) => ...)`, `.onInput((value, e) => ...)` (CJK IME-safe), `.onChange((value, checked, e) => ...)`, `.onSubmit((formData, e) => ...)` (auto `preventDefault`), `.onKeyDown((e) => ...)`
+  - Composition: `.children(...nodes)`
+
+### Control Flow, Overlays & Interop
+- `Match(m.item, { loading: () => ..., error: (err) => ..., ready: (data) => ... })`
+- `Match(() => m.qty > 5, { then: () => ..., else: () => ... })`
+- `List(() => m.rows, (row) => row.id, (row, idx) => Row().children(Text(() => row().name)))` (Note: `row` and `idx` are Signal getters!)
+- `VirtualList({ items: () => m.hugeRows, itemHeight: 34, height: 300, renderItem: (row, idx) => ... })` (100k+ rows O(visible) pool)
+- `Catch(() => RiskyView(), (err, reset) => Button('Retry').onPress(reset))`
+- `Dialog({ open: () => m.open, onClose: m.close, title: '...', content: () => ... })`
+- `Popover({ label: 'More', content: () => ... })`
+- `defineElement('my-widget', MyView)` (Exports standard Web Component)
+- `getTheme()`, `setTheme('light'|'dark')`, `toggleTheme()`, `defineTheme({ dark, light })`
+
+## 3. Router (`@kanso/router`) & SSR (`@kanso/ssr`)
+
+```ts
+import { createRouter, route, RouterOutlet, Link } from '@kanso/router';
+
+const router = createRouter({
+  mode: 'history', // 'history' | 'hash' | 'memory'
+  routes: [
+    route({ path: '/', view: () => HomeView() }),
+    route({
+      path: '/users/:id',
+      preload: ({ params }) => UserModel.load(params.id),
+      view: (ctx) => Text(() => `User #${ctx.params().id}`),
+    }),
+  ],
+});
+```
+
+- SSR & Islands: `renderToString(AppView)`, `renderSSR(AppView, { models })`, `renderToStream(chunks)`, `Island('counter', CounterView)`, `hydrate(AppView, root)`, `hydrateIslands({ counter: CounterView }, { strategy: 'interaction' })` (In-place DOM adoption + first-click replay).
+
+## 4. Zero-DOM Node Unit Testing Pattern (For AI Verification)
+
+Always verify `model` logic directly in Vitest without needing a browser:
+```ts
+import { expect, test } from 'vitest';
+import { OrderModel } from './order.model';
+
+test('computes subtotal reactively', () => {
+  const m = OrderModel.create({ qty: 3 });
+  expect(m.subtotal).toBe(360);
+  m.inc();
+  expect(m.subtotal).toBe(480);
+  m.dispose();
+});
+```

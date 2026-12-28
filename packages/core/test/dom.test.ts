@@ -16,6 +16,13 @@ import {
   Text,
   Textarea,
   VirtualList,
+  Portal,
+  Row,
+  createToken,
+  provide,
+  inject,
+  onExit,
+  view,
   _text,
   _tpl,
   _walk,
@@ -386,7 +393,83 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     viewport.dispatchEvent(new Event('scroll'));
     flushSync();
     expect(runway.children.length).toBe(midPoolCount);
+    expect(runway.textContent).toBeTruthy();
     expect(runway.textContent).toContain('Item-80000');
     dispose();
+  });
+
+  it('isolates lexical Owner scope tokens (provide/inject) across sibling views without Provider wrappers', () => {
+    const CounterToken = createToken<() => number>(() => 0);
+
+    const LeafView = view(() => {
+      const read = inject(CounterToken);
+      return Badge(() => `val=${read()}`);
+    });
+
+    const ScopedPanel = (initial: number) =>
+      view(() => {
+        const sig = createSignal(initial);
+        provide(CounterToken, sig);
+        return Column().children(
+          LeafView(),
+          Button('+').onPress(() => sig.set((n) => n + 1))
+        );
+      })();
+
+    const root = document.createElement('div');
+    const dispose = mount(
+      () => Row().children(ScopedPanel(10), ScopedPanel(90), LeafView()),
+      root
+    );
+
+    const badges = () => Array.from(root.querySelectorAll('span')).map((s) => s.textContent);
+    expect(badges()).toEqual(['val=10', 'val=90', 'val=0']);
+
+    const buttons = root.querySelectorAll('button');
+    buttons[0].click();
+    flushSync();
+    expect(badges()).toEqual(['val=11', 'val=90', 'val=0']);
+    dispose();
+  });
+
+  it('defers DOM detachment until onExit Promises resolve and supports Portal', async () => {
+    const visible = createSignal(true);
+    let resolveExit!: () => void;
+    const portalHost = document.createElement('div');
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Column().children(
+          Match(visible, {
+            then: () => {
+              onExit(
+                () =>
+                  new Promise<void>((res) => {
+                    resolveExit = res;
+                  })
+              );
+              return Badge('ExitingBadge');
+            },
+          }),
+          Portal(portalHost, () => Text('PortaledToast'))
+        ),
+      root
+    );
+
+    expect(root.textContent).toBe('ExitingBadge');
+    expect(portalHost.textContent).toBe('PortaledToast');
+
+    // Trigger exit: Owner is disposed immediately, but DOM node stays until exit Promise resolves
+    visible.set(false);
+    flushSync();
+    expect(root.textContent).toBe('ExitingBadge');
+
+    resolveExit();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(root.textContent).toBe('');
+
+    dispose();
+    expect(portalHost.textContent).toBe('');
   });
 });

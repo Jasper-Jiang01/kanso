@@ -57,6 +57,8 @@ importers:
 
   packages/core: {}
 
+  packages/create-kanso: {}
+
   packages/devtools:
     dependencies:
       '@kanso/core':
@@ -70,6 +72,12 @@ importers:
         version: link:../core
 
   packages/ssr:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/testing:
     dependencies:
       '@kanso/core':
         specifier: workspace:*

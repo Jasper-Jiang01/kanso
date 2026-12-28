@@ -1,4 +1,4 @@
-// Push-Pull Glitch-Free Signal Kernel with Ownership Tree, Cycle Detection & Error Boundaries
+// Push-Pull Glitch-Free Signal Kernel with Ownership Tree, Exit Hooks, Cycle Detection & Error Boundaries
 
 const CLEAN = 0;
 const CHECK = 1;
@@ -7,6 +7,7 @@ const COMPUTING = 3;
 
 type Cleanup = () => void;
 export type ErrorHandler = (err: Error) => void;
+export type ExitRunner = (o: Owner, done: () => void) => boolean;
 
 interface Source {
   v: number;
@@ -68,6 +69,11 @@ export const createChildOwner = (
   p: Owner | null = activeOwner,
   eh: ErrorHandler | null = null
 ): Owner => makeOwner(p, eh);
+
+export let _ex: ExitRunner | null = null;
+export const _setEx = (fn: ExitRunner): void => {
+  _ex = fn;
+};
 
 export function handleError(err: unknown, owner: Owner | null = activeOwner): void {
   const error = err instanceof Error ? err : new Error(String(err));

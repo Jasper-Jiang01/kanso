@@ -130,15 +130,73 @@ describe('@kanso/ssr Server Renderer, Streaming, State Hydration & Islands', () 
     const islandEl = host.querySelector('[data-kanso-island="counter"]')!;
     expect(islandEl.getAttribute('data-kanso-hydrated')).toBeNull();
 
-    // First interaction triggers hydration
-    islandEl.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    expect(islandEl.getAttribute('data-kanso-hydrated')).toBe('true');
-
-    // Subsequent click interacts with live hydrated Kanso signal!
-    islandEl.querySelector('button')!.click();
+    // First interaction (even a direct click with no prior pointerdown!) hydrates IN PLACE
+    // and fires the click handler naturally on the preserved DOM node!
+    const btnBefore = islandEl.querySelector('button')!;
+    btnBefore.focus();
+    btnBefore.click();
     flushSync();
+
+    const btnAfter = islandEl.querySelector('button')!;
+    expect(islandEl.getAttribute('data-kanso-hydrated')).toBe('true');
+    expect(btnAfter).toBe(btnBefore); // 100% identical DOM element reference preserved!
     expect(islandEl.textContent).toBe('Hits: 1');
 
+    // Subsequent click continues incrementing cleanly
+    btnAfter.click();
+    flushSync();
+    expect(islandEl.textContent).toBe('Hits: 2');
+
     dispose();
+  });
+
+  it('isolates concurrent async SSR requests across await boundaries with scoped provide tokens', async () => {
+    const { createToken, inject, view } = await import('@kanso/core');
+    const { renderSSRAsync } = await import('../src/index');
+
+    const UserBlueprint = model({ userId: 1 }).resource(
+      'profile',
+      (s) => s.userId,
+      (id) =>
+        new Promise<{ id: number; name: string }>((resolve) =>
+          setTimeout(() => resolve({ id, name: id === 1 ? 'Alice' : 'Bob' }), id === 1 ? 35 : 10)
+        )
+    );
+
+    const UserScope = createToken<typeof UserBlueprint>();
+
+    const ProfilePage = view(() => {
+      const m = inject(UserScope);
+      return Column().children(
+        Match(m.profile, {
+          loading: () => Text('Loading...'),
+          ready: (u) => Text(`Hello ${u.name} (#${u.id})`),
+        })
+      );
+    });
+
+    const reqAlice = UserBlueprint.create({ userId: 1 });
+    const reqBob = UserBlueprint.create({ userId: 2 });
+
+    // Run both async SSR renders concurrently (Alice takes longer than Bob!)
+    const [resAlice, resBob] = await Promise.all([
+      renderSSRAsync(ProfilePage, {
+        provide: [[UserScope, reqAlice]],
+        models: { user: reqAlice },
+      }),
+      renderSSRAsync(ProfilePage, {
+        provide: [[UserScope, reqBob]],
+        models: { user: reqBob },
+      }),
+    ]);
+
+    expect(resAlice.html).toContain('Hello Alice (#1)');
+    expect(resAlice.html).not.toContain('Bob');
+    expect(resBob.html).toContain('Hello Bob (#2)');
+    expect(resBob.html).not.toContain('Alice');
+
+    reqAlice.dispose();
+    reqBob.dispose();
+    UserBlueprint.dispose();
   });
 });

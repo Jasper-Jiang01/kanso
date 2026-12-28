@@ -27,6 +27,7 @@ import {
 import { Link, RouterOutlet, createRouter, route } from '@kanso/router';
 import { kansoStats } from 'virtual:kanso-stats';
 import { NoteDraftBlueprint, WorkbenchModel } from '../models/workbench';
+import { ArenaPage } from './arena';
 
 // Sibling view reading the exact same detached State Graph — zero props, zero context!
 const MirrorCounterView = view(WorkbenchModel, (m) =>
@@ -374,6 +375,7 @@ const appRouter = createRouter({
   initialUrl: '/',
   routes: [
     route({ path: '/', view: () => CoreBenchPage() }),
+    route({ path: '/arena', view: () => ArenaPage() }),
     route({ path: '/production', view: () => ProductionFeaturesPage() }),
   ],
   fallback: () => CoreBenchPage(),
@@ -388,15 +390,16 @@ export const AppView = view(WorkbenchModel, () =>
       Row({ justify: 'between', align: 'center', gap: 12, wrap: true }).children(
         Column({ gap: 6 }).children(
           Row({ gap: 8, align: 'center', wrap: true }).children(
-            Badge('Kanso v0.3').tone('primary'),
-            Badge('Zero JSX').mono(),
-            Badge('SSR + Islands').mono(),
+            Badge('Kanso v0.4').tone('primary'),
+            Badge('AI-Native llms.txt').mono(),
+            Badge('In-Place SSR').mono(),
             Badge('100k VirtualList').mono()
           ),
           Text('Kanso 交互工作台').heading(1)
         ),
         Row({ gap: 8, align: 'center', wrap: true }).children(
           Link(appRouter, '/', '核心引擎 & 列表'),
+          Link(appRouter, '/arena', 'VDOM vs Kanso 竞技场'),
           Link(appRouter, '/production', '生产特性（表单/容错/弹窗）'),
           Button(() => (getTheme() === 'dark' ? '切换亮色' : '切换暗色')).onPress(() => {
             toggleTheme();

@@ -1,8 +1,10 @@
 import {
   RENDER_SYMBOL,
   _attr,
+  _getH,
   _input,
   _on,
+  _setH,
   _style,
   _text,
   type Renderable,
@@ -305,10 +307,15 @@ export class ViewBuilder implements RenderableObject {
     return this;
   }
 
-  // Uncompiled runtime fallback DOM creation (1:1 semantics with compiled output)
+  // Uncompiled runtime fallback DOM creation (supports in-place SSR DOM adoption!)
   [RENDER_SYMBOL](): Node {
-    const el = document.createElement(this._tag);
-    if (this._baseClass) el.classList.add(this._baseClass);
+    const candidate = _getH();
+    const adopting =
+      candidate instanceof HTMLElement && candidate.tagName.toLowerCase() === this._tag;
+    if (adopting) _setH(null);
+    const el = adopting ? candidate : document.createElement(this._tag);
+    const nextSiblingAfterSelf = adopting ? candidate.nextSibling : null;
+    if (!adopting && this._baseClass) el.classList.add(this._baseClass);
 
     const o = this._opts;
     if (o.gap !== undefined) el.style.gap = toCssSize(o.gap);
@@ -331,10 +338,14 @@ export class ViewBuilder implements RenderableObject {
 
     if (this._content !== undefined) {
       if (typeof this._content === 'function') {
-        const t = document.createTextNode('');
-        el.appendChild(t);
+        const existingText =
+          adopting && el.firstChild && el.firstChild.nodeType === 3
+            ? (el.firstChild as Text)
+            : null;
+        const t = existingText ?? document.createTextNode('');
+        if (!existingText) el.appendChild(t);
         _text(t, this._content);
-      } else {
+      } else if (!adopting) {
         el.textContent = String(this._content);
       }
     }
@@ -560,13 +571,29 @@ export class ViewBuilder implements RenderableObject {
       }
     }
 
+    let childHydCursor: Node | null = adopting ? el.firstChild : null;
     for (const child of this._children) {
       if (child == null || child === false || child === true) continue;
-      if (child instanceof Node) el.appendChild(child);
-      else if (typeof child === 'object' && RENDER_SYMBOL in child) el.appendChild(child[RENDER_SYMBOL]());
-      else el.appendChild(document.createTextNode(String(child)));
+      if (adopting) _setH(childHydCursor);
+      let built: Node;
+      if (child instanceof Node) built = child;
+      else if (typeof child === 'object' && RENDER_SYMBOL in child) built = child[RENDER_SYMBOL]();
+      else built = document.createTextNode(String(child));
+      _setH(null);
+
+      if (adopting && built === childHydCursor) {
+        childHydCursor = childHydCursor.nextSibling;
+      } else {
+        if (adopting && childHydCursor) {
+          el.replaceChild(built, childHydCursor);
+          childHydCursor = built.nextSibling;
+        } else {
+          el.appendChild(built);
+        }
+      }
     }
 
+    if (adopting) _setH(nextSiblingAfterSelf);
     return el;
   }
 }

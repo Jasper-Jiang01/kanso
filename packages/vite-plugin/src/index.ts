@@ -12,6 +12,67 @@ const RESOLVED_CSS_PREFIX = '\0virtual:kanso-css:';
 const VIRTUAL_STATS_ID = 'virtual:kanso-stats';
 const RESOLVED_STATS_ID = '\0virtual:kanso-stats';
 
+function findStatefulModelBindings(code: string): string[] {
+  const names = new Set<string>();
+  // Match top-level `const Foo = model(` or `export const Foo = model(`
+  const modelRe = /(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*model\s*\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = modelRe.exec(code)) !== null) {
+    names.add(m[1]);
+  }
+  // Match top-level local scoped instances `const draft = SomeBlueprint.create(`
+  const createRe = /(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\.create\s*\(/g;
+  while ((m = createRe.exec(code)) !== null) {
+    names.add(m[1]);
+  }
+  return Array.from(names);
+}
+
+function buildModelHmrRelay(bindingNames: string[], isMountEntry: boolean): string {
+  const lines: string[] = ['if (import.meta.hot) {'];
+
+  if (bindingNames.length > 0) {
+    const mapLiteral = `{ ${bindingNames.join(', ')} }`;
+    lines.push(
+      `  const __km = ${mapLiteral} as Record<string, Record<string, unknown>>;`,
+      `  const __kp = import.meta.hot.data?.__kansoModels as Record<string, Record<string, unknown>> | undefined;`,
+      `  if (__kp) {`,
+      `    for (const [__n, __inst] of Object.entries(__km)) {`,
+      `      const __s = __kp[__n];`,
+      `      if (!__s || !__inst) continue;`,
+      `      for (const [__k, __v] of Object.entries(__s)) {`,
+      `        const __d = Object.getOwnPropertyDescriptor(__inst, __k);`,
+      `        if (__d?.set) __inst[__k] = __v;`,
+      `      }`,
+      `    }`,
+      `  }`,
+      `  import.meta.hot.dispose((__data: Record<string, unknown>) => {`,
+      `    const __next: Record<string, Record<string, unknown>> = {};`,
+      `    for (const [__n, __inst] of Object.entries(__km)) {`,
+      `      if (!__inst) continue;`,
+      `      const __snap: Record<string, unknown> = {};`,
+      `      for (const __k of Object.keys(__inst)) {`,
+      `        const __d = Object.getOwnPropertyDescriptor(__inst, __k);`,
+      `        if (__d?.get && __d?.set && typeof __inst[__k] !== 'function') __snap[__k] = __inst[__k];`,
+      `      }`,
+      `      __next[__n] = __snap;`,
+      `      if (typeof (__inst as { dispose?: () => void }).dispose === 'function') {`,
+      `        (__inst as { dispose: () => void }).dispose();`,
+      `      }`,
+      `    }`,
+      `    __data.__kansoModels = __next;`,
+      `  });`
+    );
+  }
+
+  if (isMountEntry) {
+    lines.push(`  import.meta.hot.accept();`);
+  }
+
+  lines.push('}');
+  return `\n${lines.join('\n')}\n`;
+}
+
 export function kansoPlugin(): Plugin {
   const sheet = new AtomicCssSheet();
   const emittedKeys = new Set<string>();
@@ -87,9 +148,10 @@ export function kansoPlugin(): Plugin {
       if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
       if (!code.includes('@kanso/core')) return null;
 
-      // State-preserving HMR for mount() entrypoints in dev mode:
-      // View updates re-execute mount() (which cleans old DOM via host._kd) while detached models keep live state!
-      const isMountEntry = isServe && /\bmount\s*\(/.test(code) && !code.includes('import.meta.hot');
+      const hasManualHot = code.includes('import.meta.hot');
+      const isMountEntry = isServe && !hasManualHot && /\bmount\s*\(/.test(code);
+      const modelBindings = isServe && !hasManualHot ? findStatefulModelBindings(code) : [];
+      const needsHmr = isMountEntry || modelBindings.length > 0;
 
       const result = compileKanso(code, cleanId, sheet);
 
@@ -97,11 +159,11 @@ export function kansoPlugin(): Plugin {
         this.warn(w.message, { line: w.line, column: w.column });
       }
 
-      if (!result.transformed && !isMountEntry) return null;
+      if (!result.transformed && !needsHmr) return null;
 
-      if (!result.transformed && isMountEntry) {
+      if (!result.transformed && needsHmr) {
         return {
-          code: `${code}\nif (import.meta.hot) { import.meta.hot.accept(); }\n`,
+          code: `${code}${buildModelHmrRelay(modelBindings, isMountEntry)}`,
           map: null,
         };
       }
@@ -133,8 +195,8 @@ export function kansoPlugin(): Plugin {
         cssChunks.set(chunkId, deltaCss);
         trailer += `\nimport ${JSON.stringify(chunkId)};\n`;
       }
-      if (isMountEntry) {
-        trailer += `\nif (import.meta.hot) { import.meta.hot.accept(); }\n`;
+      if (needsHmr) {
+        trailer += buildModelHmrRelay(modelBindings, isMountEntry);
       }
 
       return {
