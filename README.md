@@ -1,41 +1,82 @@
-# Kanso（简素）
+**English** | [简体中文](./README.zh-CN.md)
+
+# Kanso (简素)
 
 **Zero-JSX, Zero-HTML-Template, Compile-First Frontend Architecture.**
 
-Kanso 是一套跳出 React / Vue / Angular 同质化范式的实验性前端架构原型，围绕三个核心设计展开：
+Kanso is an experimental frontend architecture that steps outside the shared paradigm of React, Vue, and Angular, built around three core ideas:
 
-1. **纯 TypeScript 声明式布局原语**：用标准 `.ts` 链式原语（`Column`、`Row`、`Stack`、`Grid`、`Box`、`Text`、`Button`、`Input`、`Badge`、`Image`、`Divider`）替代 JSX 与 HTML 模板，原生 TS IDE 100% 开箱即用。
-2. **脱离 UI 的独立状态图（`model`）**：状态、惰性派生（`.derived`）、内建异步竞态取消（`.resource` + `AbortSignal`）、批处理动作（`.actions`）全部独立于组件树之外，视图只做一次装配与纯投影。
-3. **构建期静态蒸发（AOT Static Lowering）**：基于 Rust 原生 `oxc-parser` 解析纯 TS AST，将静态布局树蒸发为原生 `<template>` 克隆指令，将样式修饰器提取为去重原子 CSS，仅对动态槽位生成 `O(1)` 细粒度 Signal 绑定。
+1. **Pure TypeScript Declarative Layout Primitives** — Replace JSX and HTML templates with standard `.ts` builder chains (`Column`, `Row`, `Stack`, `Grid`, `Box`, `Text`, `Button`, `Input`, `Badge`, `Image`, `Divider`) and fluent modifiers (`.gap()`, `.pad()`, `.surface()`, `.tone()`, `.onPress()`). Native TypeScript tooling works out of the box with no custom file extensions or LSP.
+2. **Detached State-Graph Model (`model`)** — Business state, lazy memoized derivations (`.derived()`), first-class async resources with automatic `AbortSignal` cancellation (`.resource()`), and batched transitions (`.actions()`) live entirely outside the UI tree. Views run once and act as pure projections.
+3. **AOT Static Lowering ("Abstraction Evaporation")** — `@kanso/compiler` parses pure TypeScript ASTs with Rust-native `oxc-parser`, evaporating static layout trees into native `<template>` cloning calls (`_tpl`) and deduplicated atomic CSS while wiring only dynamic slots to `O(1)` fine-grained Signal bindings.
 
-详见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full design overview.
 
-## 包结构
+## Example
 
-| 包 | 职责 |
+```ts
+import { model, view, Column, Row, Text, Button, Match } from '@kanso/core';
+
+// 1. Detached State Graph — DOM-free, directly testable, no props drilling
+const ProfileModel = model({ userId: 1 })
+  .derived((s) => ({
+    title: () => `User #${s.userId}`,
+  }))
+  .resource('user', (s) => s.userId, (id, { signal }) =>
+    fetch(`/api/users/${id}`, { signal }).then((r) => r.json())
+  )
+  .actions((s) => ({
+    next: () => {
+      s.userId++;
+    },
+  }));
+
+// 2. Pure Projection View — zero JSX, zero HTML templates, runs strictly once
+export const ProfileView = view(ProfileModel, (m) =>
+  Column({ gap: 12, pad: 20 })
+    .surface('card')
+    .children(
+      Text(() => m.title).heading(2),
+      Match(m.user, {
+        loading: () => Text('Loading...').tone('muted'),
+        error: (e) => Text(e.message).tone('danger'),
+        ready: (u) =>
+          Row({ gap: 10, align: 'center' }).children(
+            Text(u.name).bold(),
+            Text(u.role).tone('muted')
+          ),
+      }),
+      Button('Next').variant('primary').onPress(m.next)
+    )
+);
+```
+
+## Packages
+
+| Package | Role |
 | :--- | :--- |
-| `@kanso/core` | Push-Pull Glitch-free Signal 内核、`model`、`Match`、`List`（LIS）、`defineElement` 与未编译兜底原语 |
-| `@kanso/core/runtime` | 面向 AOT 编译产物的极简运行时（**< 3KB gzipped**） |
-| `@kanso/core/model` | 脱离 DOM 的独立状态图与异步资源原语 |
-| `@kanso/compiler` | 基于 `oxc-parser` 的静态降维编译器与原子 CSS 生成器 |
-| `@kanso/vite-plugin` | Vite 插件，自动注入 `virtual:kanso.css` 与 `virtual:kanso-stats` |
-| `@kanso/demo` | 零 JSX、零手写 CSS 的交互式工作台示例 |
+| `@kanso/core` | Push-Pull glitch-free Signal kernel, `model`, `Match`, `List` (LIS reconciliation), `defineElement`, and uncompiled fallback primitives |
+| `@kanso/core/runtime` | Minimal compiled-output runtime targeted by AOT builds (**< 3 KB gzipped**) |
+| `@kanso/core/model` | DOM-free detached State Graph and async `Resource` with `AbortSignal` |
+| `@kanso/compiler` | `oxc-parser` AOT static lowering compiler and deduplicated atomic CSS generator |
+| `@kanso/vite-plugin` | Vite integration injecting `virtual:kanso.css` and `virtual:kanso-stats` |
+| `@kanso/demo` | Interactive pure-TS workbench demo (zero JSX, zero hand-written CSS files) |
 
-## 体积表现
+## Bundle Size
 
-| 入口 | Raw | Gzip | Brotli |
+| Entry | Raw | Gzip | Brotli |
 | :--- | ---: | ---: | ---: |
 | `@kanso/core/runtime` | 5,694 B | **2,639 B (2.58 KB)** | **2,408 B (2.35 KB)** |
 | `@kanso/core/model` | 3,208 B | 1,526 B (1.49 KB) | 1,398 B (1.37 KB) |
-| `@kanso/core`（含兜底原语） | 16,673 B | 5,957 B (5.82 KB) | 5,368 B (5.24 KB) |
+| `@kanso/core` (full, with fallback primitives) | 16,673 B | 5,957 B (5.82 KB) | 5,368 B (5.24 KB) |
 
-## 快速开始
+## Quick Start
 
 ```bash
 pnpm install
-pnpm dev      # 启动 Kanso 交互工作台
-pnpm test     # 运行单元与编译等价测试（Vitest + happy-dom）
-pnpm typecheck # 严格 TypeScript 类型检查
-pnpm size     # 测量 raw / gzip / brotli 运行时体积
-pnpm build    # 构建全部包与示例生产产物
+pnpm dev       # Start the interactive Kanso workbench
+pnpm test      # Run unit & compiled-equivalence tests (Vitest + happy-dom)
+pnpm typecheck # Strict TypeScript type checking
+pnpm size      # Measure raw / gzip / brotli runtime sizes
+pnpm build     # Build all packages and the demo app
 ```
