@@ -10,7 +10,7 @@ import {
   onCleanup,
   runWithOwner,
   type Owner,
-} from './signal';
+} from './signal.js';
 
 export type ResourceStatus = 'loading' | 'error' | 'ready';
 

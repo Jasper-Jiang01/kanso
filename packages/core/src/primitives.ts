@@ -1,12 +1,13 @@
 import {
   RENDER_SYMBOL,
   _attr,
+  _input,
   _on,
   _style,
   _text,
   type Renderable,
   type RenderableObject,
-} from './dom';
+} from './dom.js';
 import {
   toCssSize,
   type AlignToken,
@@ -14,7 +15,7 @@ import {
   type SurfaceToken,
   type ToneToken,
   type VariantToken,
-} from './styles';
+} from './styles.js';
 
 export type MaybeReactive<T> = T | (() => T);
 
@@ -25,6 +26,40 @@ export interface LayoutOptions {
   justify?: JustifyToken;
   wrap?: boolean;
   cols?: number | string;
+}
+
+export interface StateStyleSpec {
+  bg?: string;
+  color?: string;
+  borderColor?: string;
+  opacity?: number;
+  scale?: number;
+  translateY?: number | string;
+}
+
+export interface ResponsiveSpec {
+  cols?: number | string;
+  gap?: number | string;
+  pad?: number | string;
+  hide?: boolean;
+  direction?: 'row' | 'column';
+}
+
+const runtimeInjectedRules = new Set<string>();
+function injectRuntimeRule(key: string, cssRule: string): void {
+  if (typeof document === 'undefined' || runtimeInjectedRules.has(key)) return;
+  runtimeInjectedRules.add(key);
+  let styleEl = document.head.querySelector('style[data-kanso-runtime]') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.dataset.kansoRuntime = 'true';
+    document.head.appendChild(styleEl);
+  }
+  styleEl.appendChild(document.createTextNode(`${cssRule}\n`));
+}
+
+function tok(v: string): string {
+  return v.toLowerCase().replace(/[^a-z0-9_-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
 }
 
 type Mod = { kind: string; val: unknown };
@@ -160,6 +195,30 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'opacity', val: v });
     return this;
   }
+  hover(spec: StateStyleSpec): this {
+    this._mods.push({ kind: 'pseudo', val: ['hover', spec] });
+    return this;
+  }
+  focus(spec: StateStyleSpec): this {
+    this._mods.push({ kind: 'pseudo', val: ['focus', spec] });
+    return this;
+  }
+  active(spec: StateStyleSpec): this {
+    this._mods.push({ kind: 'pseudo', val: ['active', spec] });
+    return this;
+  }
+  sm(spec: ResponsiveSpec): this {
+    this._mods.push({ kind: 'bp', val: ['sm', 640, spec] });
+    return this;
+  }
+  md(spec: ResponsiveSpec): this {
+    this._mods.push({ kind: 'bp', val: ['md', 768, spec] });
+    return this;
+  }
+  lg(spec: ResponsiveSpec): this {
+    this._mods.push({ kind: 'bp', val: ['lg', 1024, spec] });
+    return this;
+  }
   heading(level: 1 | 2 | 3 = 2): this {
     this._tag = `h${level}`;
     this._mods.push({ kind: 'heading', val: level });
@@ -177,8 +236,28 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'placeholder', val: v });
     return this;
   }
+  type(v: string): this {
+    this._mods.push({ kind: 'type', val: v });
+    return this;
+  }
+  name(v: string): this {
+    this._mods.push({ kind: 'name', val: v });
+    return this;
+  }
+  rows(v: number): this {
+    this._mods.push({ kind: 'rows', val: v });
+    return this;
+  }
+  forId(v: string): this {
+    this._mods.push({ kind: 'forId', val: v });
+    return this;
+  }
   value(v: MaybeReactive<string>): this {
     this._mods.push({ kind: 'value', val: v });
+    return this;
+  }
+  checked(v: MaybeReactive<boolean>): this {
+    this._mods.push({ kind: 'checked', val: v });
     return this;
   }
   disabled(v: MaybeReactive<boolean>): this {
@@ -207,6 +286,14 @@ export class ViewBuilder implements RenderableObject {
   }
   onInput(fn: (value: string, e: Event) => void): this {
     this._mods.push({ kind: 'onInput', val: fn });
+    return this;
+  }
+  onChange(fn: (value: string, checked: boolean, e: Event) => void): this {
+    this._mods.push({ kind: 'onChange', val: fn });
+    return this;
+  }
+  onSubmit(fn: (data: FormData, e: SubmitEvent) => void): this {
+    this._mods.push({ kind: 'onSubmit', val: fn });
     return this;
   }
   onKeyDown(fn: (e: KeyboardEvent) => void): this {
@@ -344,6 +431,54 @@ export class ViewBuilder implements RenderableObject {
           if (typeof v === 'function') _style(el, 'opacity', () => String((v as () => number)()));
           else el.style.opacity = String(v);
           break;
+        case 'pseudo': {
+          const [pseudo, spec] = v as ['hover' | 'focus' | 'active', StateStyleSpec];
+          const pfx = pseudo === 'hover' ? '_hv' : pseudo === 'focus' ? '_fc' : '_ac';
+          const add = (tag: string, decl: string) => {
+            const cls = `${pfx}_${tag}`;
+            injectRuntimeRule(cls, `.${cls}:${pseudo}{${decl}}`);
+            el.classList.add(cls);
+          };
+          if (spec.bg !== undefined) add(`bg_${tok(spec.bg)}`, `background:${spec.bg}`);
+          if (spec.color !== undefined) add(`c_${tok(spec.color)}`, `color:${spec.color}`);
+          if (spec.borderColor !== undefined)
+            add(`bc_${tok(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+          if (spec.opacity !== undefined)
+            add(`op_${tok(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+          if (spec.scale !== undefined || spec.translateY !== undefined) {
+            const pts: string[] = [];
+            if (spec.scale !== undefined) pts.push(`scale(${spec.scale})`);
+            if (spec.translateY !== undefined) pts.push(`translateY(${toCssSize(spec.translateY)})`);
+            const tf = pts.join(' ');
+            add(`tf_${tok(tf)}`, `transform:${tf}`);
+          }
+          break;
+        }
+        case 'bp': {
+          const [bp, minW, spec] = v as [string, number, ResponsiveSpec];
+          const add = (tag: string, decl: string) => {
+            const cls = `_${bp}_${tag}`;
+            injectRuntimeRule(cls, `@media(min-width:${minW}px){.${cls}{${decl}}}`);
+            el.classList.add(cls);
+          };
+          if (spec.cols !== undefined) {
+            const css =
+              typeof spec.cols === 'number' ? `repeat(${spec.cols},minmax(0,1fr))` : spec.cols;
+            add(`cols_${tok(String(spec.cols))}`, `grid-template-columns:${css}`);
+          }
+          if (spec.gap !== undefined) {
+            const s = toCssSize(spec.gap);
+            add(`g_${tok(s)}`, `gap:${s}`);
+          }
+          if (spec.pad !== undefined) {
+            const s = toCssSize(spec.pad);
+            add(`p_${tok(s)}`, `padding:${s}`);
+          }
+          if (spec.direction !== undefined) add(`dir_${spec.direction}`, `flex-direction:${spec.direction}`);
+          if (spec.hide !== undefined)
+            add(spec.hide ? 'hide' : 'show', `display:${spec.hide ? 'none' : 'flex'}`);
+          break;
+        }
         case 'heading':
           el.classList.add(`k-h${v as number}`);
           break;
@@ -356,9 +491,25 @@ export class ViewBuilder implements RenderableObject {
         case 'placeholder':
           el.setAttribute('placeholder', v as string);
           break;
+        case 'type':
+          el.setAttribute('type', v as string);
+          break;
+        case 'name':
+          el.setAttribute('name', v as string);
+          break;
+        case 'rows':
+          el.setAttribute('rows', String(v));
+          break;
+        case 'forId':
+          el.setAttribute('for', v as string);
+          break;
         case 'value':
           if (typeof v === 'function') _attr(el, 'value', v as () => string);
           else (el as HTMLInputElement).value = v as string;
+          break;
+        case 'checked':
+          if (typeof v === 'function') _attr(el, 'checked', v as () => boolean);
+          else (el as HTMLInputElement).checked = Boolean(v);
           break;
         case 'disabled':
           if (typeof v === 'function') _attr(el, 'disabled', v as () => boolean);
@@ -386,7 +537,22 @@ export class ViewBuilder implements RenderableObject {
           _on(el, 'click', v as EventListener);
           break;
         case 'onInput':
-          _on(el, 'input', (e) => (v as (val: string, e: Event) => void)((e.target as HTMLInputElement).value, e));
+          _input(el, v as (val: string, e: Event) => void);
+          break;
+        case 'onChange':
+          _on(el, 'change', (e) => {
+            const t = e.target as HTMLInputElement;
+            (v as (val: string, chk: boolean, e: Event) => void)(t.value, Boolean(t.checked), e);
+          });
+          break;
+        case 'onSubmit':
+          _on(el, 'submit', (e) => {
+            e.preventDefault();
+            (v as (data: FormData, e: SubmitEvent) => void)(
+              new FormData(e.currentTarget as HTMLFormElement),
+              e as SubmitEvent
+            );
+          });
           break;
         case 'onKeyDown':
           _on(el, 'keydown', v as EventListener);
@@ -417,6 +583,15 @@ export const Badge = (content: MaybeReactive<string | number>): ViewBuilder =>
 export const Button = (label: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('button', 'k-btn', {}, label);
 export const Input = (): ViewBuilder => new ViewBuilder('input', 'k-input');
+export const Textarea = (): ViewBuilder => new ViewBuilder('textarea', 'k-textarea');
+export const Select = (): ViewBuilder => new ViewBuilder('select', 'k-select');
+export const Option = (value: string, label: MaybeReactive<string | number>): ViewBuilder =>
+  new ViewBuilder('option', '', {}, label).value(value);
+export const Checkbox = (): ViewBuilder =>
+  new ViewBuilder('input', 'k-checkbox').type('checkbox');
+export const Label = (content?: MaybeReactive<string | number>): ViewBuilder =>
+  new ViewBuilder('label', 'k-label', {}, content);
+export const Form = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('form', 'k-col', opts);
 export const Image = (src: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('img', 'k-img', {}, undefined, src);
 export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');

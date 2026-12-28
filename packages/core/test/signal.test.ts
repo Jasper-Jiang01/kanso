@@ -123,4 +123,26 @@ describe('Push-Pull Glitch-Free Signal Kernel', () => {
     expect(effectSpy).toHaveBeenCalledTimes(2); // no more runs after disposal
     expect(cleanupSpy).toHaveBeenCalledTimes(3); // 1 rerun + 1 dispose + 1 root
   });
+
+  it('detects circular derived dependencies instead of hanging', () => {
+    createRoot((dispose) => {
+      let b: () => number;
+      const a: () => number = createDerived(() => b() + 1);
+      b = createDerived(() => a() + 1);
+      expect(() => a()).toThrow(/circular derived/i);
+      dispose();
+    });
+  });
+
+  it('guards against infinite self-triggering effect loops', () => {
+    const s = createSignal(0);
+    expect(() => {
+      createRoot(() => {
+        createEffect(() => {
+          s.set(s() + 1);
+        });
+        flushSync();
+      });
+    }).toThrow(/effect loop/i);
+  });
 });

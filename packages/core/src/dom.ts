@@ -4,12 +4,13 @@ import {
   createRoot,
   createSignal,
   disposeOwner,
+  handleError,
   onCleanup,
   runWithOwner,
   type Owner,
   type Signal,
-} from './signal';
-import type { Resource } from './model';
+} from './signal.js';
+import type { Resource } from './model.js';
 
 export const RENDER_SYMBOL = Symbol();
 
@@ -28,6 +29,7 @@ export type Renderable =
   | Renderable[];
 
 const tplCache = new Map<string, Node>();
+const composingSet = new WeakSet<Element>();
 
 export function _tpl(html: string): () => Node {
   let c = tplCache.get(html);
@@ -59,6 +61,7 @@ export const _text = (n: Text, g: () => unknown): void =>
 export const _attr = (el: Element, k: string, g: () => unknown): void =>
   bind(g, (v) => {
     if (k === 'value' && k in el) {
+      if (composingSet.has(el)) return;
       const s = v == null ? '' : String(v);
       if ((el as HTMLInputElement).value !== s) (el as HTMLInputElement).value = s;
     } else if (k in el && typeof (el as unknown as Record<string, unknown>)[k] === 'boolean') {
@@ -85,11 +88,23 @@ export const _on = (el: Element, ev: string, fn: EventListener): void => {
   onCleanup(() => el.removeEventListener(ev, fn));
 };
 
+export const _input = (el: Element, fn: (value: string, e: Event) => void): void => {
+  _on(el, 'compositionstart', () => composingSet.add(el));
+  _on(el, 'compositionend', (e) => {
+    if (composingSet.delete(el)) fn((el as HTMLInputElement).value, e);
+  });
+  _on(el, 'input', (e) => {
+    if (!composingSet.has(el) && !(e as InputEvent).isComposing)
+      fn((el as HTMLInputElement).value, e);
+  });
+};
+
 function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
+  if (v instanceof DocumentFragment) return [...v.childNodes];
   if (v instanceof Node) return [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
-  if (typeof v === 'object' && RENDER_SYMBOL in v) return [v[RENDER_SYMBOL]()];
+  if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
   return [document.createTextNode(String(v))];
 }
 
@@ -114,12 +129,27 @@ function createSwapper(anchor: Comment) {
     nodes = [];
   };
   onCleanup(clear);
-  return (fn?: () => Renderable) => {
+  return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
     if (!fn) return;
-    owner = createChildOwner();
-    nodes = runWithOwner(owner, () => toNodes(fn()));
-    ins(anchor.parentNode, nodes, anchor);
+    let aborted = false;
+    owner = createChildOwner(
+      undefined,
+      eh &&
+        ((e) => {
+          aborted = true;
+          clear();
+          eh(e);
+        })
+    );
+    try {
+      const built = runWithOwner(owner, () => toNodes(fn()));
+      if (!aborted) ins(anchor.parentNode, (nodes = built), anchor);
+    } catch (err) {
+      const cur = owner;
+      if (!eh) clear();
+      handleError(err, cur);
+    }
   };
 }
 
@@ -135,6 +165,26 @@ export function _mount(anchor: Comment, value: Renderable | (() => Renderable)):
 export const RawHTML = (factory: () => Node): RenderableObject => ({
   [RENDER_SYMBOL]: factory,
 });
+
+export function Catch(
+  tryRender: () => Renderable,
+  fallback: (err: Error, reset: () => void) => Renderable
+): RenderableObject {
+  return {
+    [RENDER_SYMBOL]() {
+      const [frag, anchor] = fragAnchor();
+      const errSig = createSignal<Error | null>(null);
+      const swap = createSwapper(anchor);
+      const reset = () => errSig.set(null);
+      createEffect(() => {
+        const e = errSig();
+        if (e) swap(() => fallback(e, reset));
+        else swap(tryRender, (caught) => errSig.set(caught));
+      });
+      return frag;
+    },
+  };
+}
 
 export interface ResourceBranches<T> {
   loading?: () => Renderable;
@@ -211,7 +261,7 @@ function computeLIS(arr: Int32Array): number[] {
 interface ListEntry<T> {
   k: string | number;
   o: Owner;
-  n: Node;
+  n: Node[]; // supports single node AND multi-node fragments!
   x: Signal<T>;
   i: Signal<number>;
   j: number;
@@ -227,7 +277,7 @@ export function List<T>(
       const [frag, anchor] = fragAnchor();
       let old: ListEntry<T>[] = [];
       let oldMap = new Map<string | number, ListEntry<T>>();
-      const drop = (e: ListEntry<T>) => (rm(e.n), disposeOwner(e.o));
+      const drop = (e: ListEntry<T>) => (e.n.forEach(rm), disposeOwner(e.o));
 
       createEffect(() => {
         const items = itemsFn();
@@ -249,7 +299,8 @@ export function List<T>(
             const o = createChildOwner();
             const x = createSignal(item);
             const idx = createSignal(i);
-            const n = runWithOwner(o, () => toNodes(renderItem(x, idx)))[0] ?? document.createComment('');
+            const built = runWithOwner(o, () => toNodes(renderItem(x, idx)));
+            const n = built.length ? built : [document.createComment('')];
             e = { k, o, n, x, i: idx, j: i };
             map[i] = -1;
           }
@@ -263,9 +314,12 @@ export function List<T>(
         const lis = computeLIS(map);
         for (let i = len - 1, li = lis.length - 1, ref: Node = anchor; i >= 0; i--) {
           const e = next[i];
-          if (map[i] >= 0 && li >= 0 && i === lis[li]) li--;
-          else parent.insertBefore(e.n, ref);
-          ref = e.n;
+          if (map[i] >= 0 && li >= 0 && i === lis[li]) {
+            li--;
+          } else {
+            for (let m = 0; m < e.n.length; m++) parent.insertBefore(e.n[m], ref);
+          }
+          ref = e.n[0];
         }
         old = next;
         oldMap = nextMap;
@@ -297,18 +351,25 @@ export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Render
   });
 }
 
+type HmrElement = Element & { _kd?: () => void };
+
 export function mount(
   viewInput: Renderable | (() => Renderable),
   container: Element
 ): () => void {
+  const host = container as HmrElement;
+  host._kd?.();
   let disposeRoot!: () => void;
   createRoot((dispose) => {
-    disposeRoot = dispose;
+    disposeRoot = () => {
+      if (host._kd === disposeRoot) host._kd = undefined;
+      dispose();
+    };
     const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
     nodes.forEach((n) => container.appendChild(n));
     onCleanup(() => nodes.forEach(rm));
   });
-  return disposeRoot;
+  return (host._kd = disposeRoot);
 }
 
 export function defineElement(tagName: string, viewFn: () => Renderable): void {

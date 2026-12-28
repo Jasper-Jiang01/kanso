@@ -13,7 +13,7 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "declaration": true,
-    "declarationMap": false,
-    "sourceMap": false
+    "declarationMap": true,
+    "sourceMap": true
   }
 }

@@ -14,9 +14,11 @@ export {
   createChildOwner,
   runWithOwner,
   disposeOwner,
+  handleError,
   type Signal,
   type Owner,
-} from './signal';
+  type ErrorHandler,
+} from './signal.js';
 
 export {
   _tpl,
@@ -27,8 +29,10 @@ export {
   _className,
   _style,
   _on,
+  _input,
   _mount,
   RawHTML,
+  Catch,
   Match,
   List,
   view,
@@ -37,4 +41,4 @@ export {
   RENDER_SYMBOL,
   type Renderable,
   type RenderableObject,
-} from './dom';
+} from './dom.js';

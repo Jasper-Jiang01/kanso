@@ -35,6 +35,9 @@ importers:
       '@kanso/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@kanso/router':
+        specifier: workspace:*
+        version: link:../../packages/router
     devDependencies:
       '@kanso/vite-plugin':
         specifier: workspace:*
@@ -50,6 +53,12 @@ importers:
         version: 0.61.2
 
   packages/core: {}
+
+  packages/router:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/vite-plugin:
     dependencies:

@@ -14,14 +14,54 @@ export const BASE_ATOMIC_CSS = `:root{
 --k-font:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 --k-mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
 }
+[data-kanso-theme="light"]{
+--k-bg:#f6f8fa;
+--k-surface:#ffffff;
+--k-panel:#f0f3f6;
+--k-subtle:#eaeef2;
+--k-elevated:#ffffff;
+--k-border:#d0d7de;
+--k-text:#1f2328;
+--k-muted:#656d76;
+--k-primary:#0969da;
+--k-primary-fg:#ffffff;
+--k-danger:#cf222e;
+--k-success:#1a7f37;
+}
 *,*::before,*::after{box-sizing:border-box}
-body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-font);line-height:1.5;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-font);line-height:1.5;-webkit-font-smoothing:antialiased;transition:background-color .15s,color .15s}
 .k-btn:hover:not(:disabled){border-color:var(--k-primary);opacity:.92}
 .k-btn:active:not(:disabled){transform:translateY(1px)}
 .k-btn:disabled{opacity:.45;cursor:not-allowed}
-.k-input:focus{border-color:var(--k-primary)}
+.k-input:focus,.k-textarea:focus,.k-select:focus{border-color:var(--k-primary)}
 .k-stack>*{grid-area:1/1}
+.k-dialog{border:1px solid var(--k-border);border-radius:14px;background:var(--k-surface);color:var(--k-text);padding:20px;max-width:460px;width:calc(100% - 32px);box-shadow:0 16px 48px rgba(0,0,0,.45)}
+.k-dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}
+.k-popover{border:1px solid var(--k-border);border-radius:10px;background:var(--k-elevated);color:var(--k-text);padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);margin:8px auto}
 `;
+
+export interface StateStyleSpec {
+  bg?: string;
+  color?: string;
+  borderColor?: string;
+  opacity?: number;
+  scale?: number;
+  translateY?: number | string;
+}
+
+export interface ResponsiveSpec {
+  cols?: number | string;
+  gap?: number | string;
+  pad?: number | string;
+  hide?: boolean;
+  direction?: 'row' | 'column';
+}
+
+export const BREAKPOINTS: Record<'sm' | 'md' | 'lg', number> = {
+  sm: 640,
+  md: 768,
+  lg: 1024,
+};
 
 function sanitizeToken(val: string): string {
   return val
@@ -35,6 +75,13 @@ function toCssSize(v: number | string): string {
   return typeof v === 'number' ? `${v}px` : v;
 }
 
+export function formatAtomicRule(cls: string, body: string): string {
+  if (body.startsWith('@media') || body.startsWith('.')) {
+    return `${body}\n`;
+  }
+  return `.${cls}{${body}}\n`;
+}
+
 const STATIC_RULES: Record<string, string> = {
   _col: 'display:flex;flex-direction:column',
   _row: 'display:flex;flex-direction:row',
@@ -45,9 +92,15 @@ const STATIC_RULES: Record<string, string> = {
   _badge:
     'display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--k-border);background:var(--k-subtle);color:var(--k-text);white-space:nowrap',
   _btn:
-    'display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 14px;border-radius:8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--k-border);background:var(--k-subtle);color:var(--k-text);transition:opacity .12s,transform .08s,border-color .12s',
+    'display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 14px;border-radius:8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--k-border);background:var(--k-subtle);color:var(--k-text);transition:opacity .12s,transform .08s,border-color .12s,background-color .12s',
   _input:
     'padding:7px 12px;border-radius:8px;border:1px solid var(--k-border);background:var(--k-panel);color:var(--k-text);font:inherit;font-size:13px;outline:none',
+  _textarea:
+    'padding:7px 12px;border-radius:8px;border:1px solid var(--k-border);background:var(--k-panel);color:var(--k-text);font:inherit;font-size:13px;outline:none;resize:vertical;min-height:68px',
+  _select:
+    'padding:7px 12px;border-radius:8px;border:1px solid var(--k-border);background:var(--k-panel);color:var(--k-text);font:inherit;font-size:13px;outline:none',
+  _checkbox: 'width:16px;height:16px;accent-color:var(--k-primary);cursor:pointer;margin:0',
+  _label: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer',
   _hr: 'border:none;border-top:1px solid var(--k-border);margin:0;width:100%',
   _img: 'display:block;object-fit:cover',
   _s_card: 'background:var(--k-surface);border:1px solid var(--k-border);border-radius:14px',
@@ -162,6 +215,59 @@ export class AtomicCssSheet {
     return this.addRaw(`_op_${sanitizeToken(String(v))}`, `opacity:${v}`);
   }
 
+  pseudoState(pseudo: 'hover' | 'focus' | 'active', spec: StateStyleSpec): string[] {
+    const prefix = pseudo === 'hover' ? '_hv' : pseudo === 'focus' ? '_fc' : '_ac';
+    const out: string[] = [];
+    const add = (tag: string, decl: string) => {
+      const cls = `${prefix}_${tag}`;
+      this.addRaw(cls, `.${cls}:${pseudo}{${decl}}`);
+      out.push(cls);
+    };
+    if (spec.bg !== undefined) add(`bg_${sanitizeToken(spec.bg)}`, `background:${spec.bg}`);
+    if (spec.color !== undefined) add(`c_${sanitizeToken(spec.color)}`, `color:${spec.color}`);
+    if (spec.borderColor !== undefined)
+      add(`bc_${sanitizeToken(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+    if (spec.opacity !== undefined)
+      add(`op_${sanitizeToken(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+    if (spec.scale !== undefined || spec.translateY !== undefined) {
+      const parts: string[] = [];
+      if (spec.scale !== undefined) parts.push(`scale(${spec.scale})`);
+      if (spec.translateY !== undefined) parts.push(`translateY(${toCssSize(spec.translateY)})`);
+      const tf = parts.join(' ');
+      add(`tf_${sanitizeToken(tf)}`, `transform:${tf}`);
+    }
+    return out;
+  }
+
+  responsive(bp: 'sm' | 'md' | 'lg', spec: ResponsiveSpec): string[] {
+    const minW = BREAKPOINTS[bp];
+    const out: string[] = [];
+    const add = (tag: string, decl: string) => {
+      const cls = `_${bp}_${tag}`;
+      this.addRaw(cls, `@media(min-width:${minW}px){.${cls}{${decl}}}`);
+      out.push(cls);
+    };
+    if (spec.cols !== undefined) {
+      const css = typeof spec.cols === 'number' ? `repeat(${spec.cols},minmax(0,1fr))` : spec.cols;
+      add(`cols_${sanitizeToken(String(spec.cols))}`, `grid-template-columns:${css}`);
+    }
+    if (spec.gap !== undefined) {
+      const s = toCssSize(spec.gap);
+      add(`g_${sanitizeToken(s)}`, `gap:${s}`);
+    }
+    if (spec.pad !== undefined) {
+      const s = toCssSize(spec.pad);
+      add(`p_${sanitizeToken(s)}`, `padding:${s}`);
+    }
+    if (spec.direction !== undefined) {
+      add(`dir_${spec.direction}`, `flex-direction:${spec.direction}`);
+    }
+    if (spec.hide !== undefined) {
+      add(spec.hide ? 'hide' : 'show', `display:${spec.hide ? 'none' : 'flex'}`);
+    }
+    return out;
+  }
+
   get sizeCount(): number {
     return this.rules.size;
   }
@@ -173,7 +279,7 @@ export class AtomicCssSheet {
   toCss(): string {
     let out = '';
     for (const [cls, body] of this.rules) {
-      out += `.${cls}{${body}}\n`;
+      out += formatAtomicRule(cls, body);
     }
     return out;
   }

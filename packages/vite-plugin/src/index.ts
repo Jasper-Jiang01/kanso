@@ -3,6 +3,7 @@ import {
   AtomicCssSheet,
   BASE_ATOMIC_CSS,
   compileKanso,
+  formatAtomicRule,
   type CompileStats,
 } from '@kanso/compiler';
 
@@ -19,6 +20,7 @@ export function kansoPlugin(): Plugin {
   let chunkSeq = 0;
   let baseEmitted = false;
   let sampleSnippet = '';
+  let isServe = false;
 
   const getTotals = () => {
     let templatesExtracted = 0;
@@ -42,6 +44,10 @@ export function kansoPlugin(): Plugin {
   return {
     name: 'kanso-aot-compiler',
     enforce: 'pre',
+
+    configResolved(config) {
+      isServe = config.command === 'serve';
+    },
 
     buildStart() {
       emittedKeys.clear();
@@ -77,14 +83,31 @@ export function kansoPlugin(): Plugin {
     },
 
     transform(code, id) {
-      if (!id.endsWith('.ts') || id.includes('node_modules')) return null;
+      const cleanId = id.split('?')[0];
+      if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
       if (!code.includes('@kanso/core')) return null;
 
-      const result = compileKanso(code, id, sheet);
-      if (!result.transformed) return null;
+      // State-preserving HMR for mount() entrypoints in dev mode:
+      // View updates re-execute mount() (which cleans old DOM via host._kd) while detached models keep live state!
+      const isMountEntry = isServe && /\bmount\s*\(/.test(code) && !code.includes('import.meta.hot');
 
-      perFileStats.set(id, result.stats);
-      if (!sampleSnippet && id.includes('app.ts')) {
+      const result = compileKanso(code, cleanId, sheet);
+
+      for (const w of result.warnings) {
+        this.warn(w.message, { line: w.line, column: w.column });
+      }
+
+      if (!result.transformed && !isMountEntry) return null;
+
+      if (!result.transformed && isMountEntry) {
+        return {
+          code: `${code}\nif (import.meta.hot) { import.meta.hot.accept(); }\n`,
+          map: null,
+        };
+      }
+
+      perFileStats.set(cleanId, result.stats);
+      if (!sampleSnippet && cleanId.includes('app.ts')) {
         const lines = result.code.split('\n');
         const idx = lines.findIndex((l) => l.startsWith('const _t0 ='));
         if (idx >= 0) {
@@ -92,7 +115,6 @@ export function kansoPlugin(): Plugin {
         }
       }
 
-      // Emit only newly discovered atomic rules for this module (zero duplicates across bundle)
       let deltaCss = '';
       if (!baseEmitted) {
         baseEmitted = true;
@@ -101,20 +123,23 @@ export function kansoPlugin(): Plugin {
       for (const [cls, body] of result.rules) {
         if (!emittedKeys.has(cls)) {
           emittedKeys.add(cls);
-          deltaCss += `.${cls}{${body}}\n`;
+          deltaCss += formatAtomicRule(cls, body);
         }
       }
 
-      let cssImport = '';
+      let trailer = '';
       if (deltaCss) {
         const chunkId = `${RESOLVED_CSS_PREFIX}chunk-${chunkSeq++}.css`;
         cssChunks.set(chunkId, deltaCss);
-        cssImport = `\nimport ${JSON.stringify(chunkId)};\n`;
+        trailer += `\nimport ${JSON.stringify(chunkId)};\n`;
+      }
+      if (isMountEntry) {
+        trailer += `\nif (import.meta.hot) { import.meta.hot.accept(); }\n`;
       }
 
       return {
-        code: `${result.code}${cssImport}`,
-        map: null,
+        code: `${result.code}${trailer}`,
+        map: result.map,
       };
     },
   };

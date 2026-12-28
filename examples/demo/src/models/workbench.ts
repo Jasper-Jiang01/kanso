@@ -48,6 +48,9 @@ export const WorkbenchModel = model({
   sortDesc: false,
   items: createRows(1000),
   lastPatchMs: 0,
+  dialogOpen: false,
+  triggerCrash: false,
+  lastSubmission: '尚未提交表单',
 })
   .derived((s) => ({
     // Diamond graph: count -> doubled, count -> tripled, doubled + tripled -> diamondSum
@@ -155,6 +158,25 @@ export const WorkbenchModel = model({
       queueMicrotask(() => {
         s.lastPatchMs = Number((performance.now() - t0).toFixed(2));
       });
+    },
+    openDialog: () => {
+      s.dialogOpen = true;
+    },
+    closeDialog: () => {
+      s.dialogOpen = false;
+    },
+    crashSubtree: () => {
+      s.triggerCrash = true;
+    },
+    recoverSubtree: () => {
+      s.triggerCrash = false;
+    },
+    submitFeedback: (fd: FormData) => {
+      const author = String(fd.get('author') ?? '').trim() || '匿名';
+      const tier = String(fd.get('tier') ?? 'core');
+      const notes = String(fd.get('notes') ?? '').trim() || '（无备注）';
+      const subscribe = fd.get('subscribe') ? '已订阅' : '未订阅';
+      s.lastSubmission = `${author} [${tier} · ${subscribe}]：${notes}`;
     },
   }));
 

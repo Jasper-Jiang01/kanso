@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@kanso/core": "workspace:*"
+    "@kanso/core": "workspace:*",
+    "@kanso/router": "workspace:*"
   },
   "devDependencies": {
     "@kanso/vite-plugin": "workspace:*"

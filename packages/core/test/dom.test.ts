@@ -2,18 +2,31 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   Badge,
   Button,
+  Catch,
+  Checkbox,
   Column,
+  Dialog,
+  Form,
+  Input,
   List,
   Match,
+  Option,
+  Popover,
+  Select,
   Text,
+  Textarea,
   _text,
   _tpl,
   _walk,
   createSignal,
   defineElement,
+  defineTheme,
   flushSync,
+  getTheme,
   mount,
   onCleanup,
+  setTheme,
+  toggleTheme,
 } from '../src/index';
 
 describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () => {
@@ -159,5 +172,176 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     val.set('after-remove');
     flushSync();
     expect(reads).toBe(2); // reactive effect disposed on disconnectedCallback
+  });
+
+  it('catches render and reactive errors via Catch boundary and recovers on reset()', () => {
+    const crash = createSignal(false);
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Catch(
+          () =>
+            Text(() => {
+              if (crash()) throw new Error('Boom!');
+              return 'Healthy';
+            }),
+          (err, reset) =>
+            Column().children(
+              Text(`Caught: ${err.message}`),
+              Button('Recover').onPress(() => {
+                crash.set(false);
+                reset();
+              })
+            )
+        ),
+      root
+    );
+
+    expect(root.textContent).toBe('Healthy');
+
+    crash.set(true);
+    flushSync();
+    expect(root.textContent).toContain('Caught: Boom!');
+
+    root.querySelector('button')?.click();
+    flushSync();
+    expect(root.textContent).toBe('Healthy');
+    dispose();
+  });
+
+  it('supports multi-node fragment items in List with LIS reordering', () => {
+    const rows = createSignal([
+      { id: 'a', name: 'Alpha' },
+      { id: 'b', name: 'Beta' },
+    ]);
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Column().children(
+          List(
+            rows,
+            (r) => r.id,
+            (r) => [Text(() => r().name), Badge(() => `#${r().id}`)]
+          )
+        ),
+      root
+    );
+
+    expect(root.querySelector('div')?.textContent).toBe('Alpha#aBeta#b');
+
+    rows.set([
+      { id: 'b', name: 'Beta' },
+      { id: 'a', name: 'Alpha' },
+    ]);
+    flushSync();
+    expect(root.querySelector('div')?.textContent).toBe('Beta#bAlpha#a');
+    dispose();
+  });
+
+  it('protects controlled Input from IME composition interruption', () => {
+    const text = createSignal('');
+    const seen: string[] = [];
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Input()
+          .value(text)
+          .onInput((v) => {
+            seen.push(v);
+            text.set(v);
+          }),
+      root
+    );
+
+    const input = root.querySelector('input')!;
+    input.dispatchEvent(new Event('compositionstart'));
+    input.value = 'zhong';
+    input.dispatchEvent(new Event('input'));
+    expect(seen).toEqual([]); // suppressed while composing
+
+    // External signal write during composition should not clobber composing buffer
+    text.set('external');
+    flushSync();
+    expect(input.value).toBe('zhong');
+
+    input.value = '中文';
+    input.dispatchEvent(new Event('compositionend'));
+    flushSync();
+    expect(seen).toEqual(['中文']);
+    expect(text()).toBe('中文');
+    dispose();
+  });
+
+  it('handles Form FormData submission, Checkbox, Select, Dialog, Popover, and Theme', () => {
+    let submitted: Record<string, string> = {};
+    const open = createSignal(false);
+    const agreed = createSignal(true);
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Column().children(
+          Form()
+            .onSubmit((fd) => {
+              fd.forEach((v, k) => {
+                submitted[k] = String(v);
+              });
+            })
+            .children(
+              Input().name('title').value('Kanso'),
+              Textarea().name('notes').value('Zero JSX'),
+              Select()
+                .name('tier')
+                .children(Option('pro', 'Pro'), Option('oss', 'OSS'))
+                .value('pro'),
+              Checkbox().name('agree').checked(agreed),
+              Button('Save').type('submit')
+            ),
+          Dialog({
+            open,
+            onClose: () => open.set(false),
+            title: 'Confirm',
+            content: () => Text('Modal Body'),
+          }),
+          Popover({
+            label: 'More',
+            content: () => Text('Popover Body'),
+          })
+        ),
+      root
+    );
+
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(submitted.title).toBe('Kanso');
+    expect(submitted.notes).toBe('Zero JSX');
+    expect(submitted.tier).toBe('pro');
+
+    // Dialog open/close + Esc cancel
+    const dlg = root.querySelector('dialog')!;
+    expect(dlg.hasAttribute('open')).toBe(false);
+    open.set(true);
+    flushSync();
+    expect(dlg.hasAttribute('open')).toBe(true);
+    expect(dlg.textContent).toBe('Modal Body');
+    dlg.dispatchEvent(new Event('cancel', { cancelable: true }));
+    flushSync();
+    expect(open()).toBe(false);
+
+    // Theme switching & custom tokens
+    setTheme('dark');
+    expect(getTheme()).toBe('dark');
+    expect(toggleTheme()).toBe('light');
+    expect(document.documentElement.dataset.kansoTheme).toBe('light');
+    const css = defineTheme({ light: { primary: '#0055ff' } });
+    expect(css).toContain('--k-primary:#0055ff');
+
+    // HMR remount on same container cleans up previous DOM cleanly
+    const dispose2 = mount(() => Text('Remounted'), root);
+    expect(root.textContent).toBe('Remounted');
+    dispose2();
+    dispose();
   });
 });

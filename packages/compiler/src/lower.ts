@@ -1,6 +1,6 @@
 import { parseSync } from 'oxc-parser';
-import MagicString from 'magic-string';
-import { AtomicCssSheet } from './css.js';
+import MagicString, { type SourceMap } from 'magic-string';
+import { AtomicCssSheet, type ResponsiveSpec, type StateStyleSpec } from './css.js';
 
 export interface CompileStats {
   templatesExtracted: number;
@@ -9,11 +9,19 @@ export interface CompileStats {
   atomicRulesGenerated: number;
 }
 
+export interface CompileWarning {
+  message: string;
+  line: number;
+  column: number;
+}
+
 export interface CompileResult {
   code: string;
+  map: SourceMap | null;
   css: string;
   rules: Array<[string, string]>;
   stats: CompileStats;
+  warnings: CompileWarning[];
   transformed: boolean;
 }
 
@@ -26,11 +34,13 @@ interface AstNode {
 
 interface PrimitiveMeta {
   tag: string;
-  baseClass: string;
+  baseClass?: string;
   extraClass?: string;
+  defaultType?: string;
   void?: boolean;
   hasTextArg?: boolean;
   hasSrcArg?: boolean;
+  isOption?: boolean;
 }
 
 const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
@@ -39,10 +49,16 @@ const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
   Stack: { tag: 'div', baseClass: '_stack', extraClass: 'k-stack' },
   Grid: { tag: 'div', baseClass: '_grid' },
   Box: { tag: 'div', baseClass: '_box' },
+  Form: { tag: 'form', baseClass: '_col' },
   Text: { tag: 'p', baseClass: '_text', hasTextArg: true },
+  Label: { tag: 'label', baseClass: '_label', hasTextArg: true },
   Badge: { tag: 'span', baseClass: '_badge', hasTextArg: true },
-  Button: { tag: 'button', baseClass: '_btn', extraClass: 'k-btn', hasTextArg: true },
+  Button: { tag: 'button', baseClass: '_btn', extraClass: 'k-btn', defaultType: 'button', hasTextArg: true },
   Input: { tag: 'input', baseClass: '_input', extraClass: 'k-input', void: true },
+  Textarea: { tag: 'textarea', baseClass: '_textarea', extraClass: 'k-textarea' },
+  Select: { tag: 'select', baseClass: '_select', extraClass: 'k-select' },
+  Option: { tag: 'option', isOption: true },
+  Checkbox: { tag: 'input', baseClass: '_checkbox', defaultType: 'checkbox', void: true },
   Image: { tag: 'img', baseClass: '_img', void: true, hasSrcArg: true },
   Divider: { tag: 'hr', baseClass: '_hr', void: true },
 };
@@ -50,20 +66,65 @@ const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
 const VOID_TAGS = new Set(['input', 'img', 'hr', 'br']);
 
 function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function escapeAttr(str: string): string {
   return escapeHtml(str).replace(/"/g, '&quot;');
 }
 
-function getStaticLiteral(node: AstNode | null | undefined): { ok: true; value: string | number | boolean } | { ok: false } {
+function offsetToLineCol(source: string, offset: number): { line: number; column: number } {
+  let line = 1;
+  let lastNewline = -1;
+  for (let i = 0; i < offset && i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) {
+      line++;
+      lastNewline = i;
+    }
+  }
+  return { line, column: offset - lastNewline - 1 };
+}
+
+function findDirectParamMemberRead(
+  node: AstNode | null | undefined,
+  reactiveParams: Set<string>
+): string | null {
+  if (!node || typeof node !== 'object' || reactiveParams.size === 0) return null;
+  if (isFnExpr(node)) return null; // Properly wrapped in arrow/function!
+  if (
+    node.type === 'MemberExpression' &&
+    node.object?.type === 'Identifier' &&
+    reactiveParams.has(node.object.name)
+  ) {
+    const prop = node.property?.name ?? node.property?.value ?? '...';
+    return `${node.object.name}.${prop}`;
+  }
+  for (const k of Object.keys(node)) {
+    if (k === 'start' || k === 'end' || k === 'type') continue;
+    const v = node[k];
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        const hit = findDirectParamMemberRead(item, reactiveParams);
+        if (hit) return hit;
+      }
+    } else if (v && typeof v === 'object') {
+      const hit = findDirectParamMemberRead(v, reactiveParams);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function getStaticLiteral(
+  node: AstNode | null | undefined
+): { ok: true; value: string | number | boolean } | { ok: false } {
   if (!node) return { ok: false };
   if (node.type === 'StringLiteral' || node.type === 'Literal') {
-    if (typeof node.value === 'string' || typeof node.value === 'number' || typeof node.value === 'boolean') {
+    if (
+      typeof node.value === 'string' ||
+      typeof node.value === 'number' ||
+      typeof node.value === 'boolean'
+    ) {
       return { ok: true, value: node.value };
     }
   }
@@ -74,14 +135,33 @@ function getStaticLiteral(node: AstNode | null | undefined): { ok: true; value: 
     node.type === 'UnaryExpression' &&
     node.operator === '-' &&
     node.argument &&
-    (node.argument.type === 'NumericLiteral' || (node.argument.type === 'Literal' && typeof node.argument.value === 'number'))
+    (node.argument.type === 'NumericLiteral' ||
+      (node.argument.type === 'Literal' && typeof node.argument.value === 'number'))
   ) {
     return { ok: true, value: -node.argument.value };
   }
-  if (node.type === 'TemplateLiteral' && node.expressions?.length === 0 && node.quasis?.length === 1) {
+  if (
+    node.type === 'TemplateLiteral' &&
+    node.expressions?.length === 0 &&
+    node.quasis?.length === 1
+  ) {
     return { ok: true, value: node.quasis[0].value.cooked ?? node.quasis[0].value.raw };
   }
   return { ok: false };
+}
+
+function parseStaticObject(node: AstNode | undefined): Record<string, string | number | boolean> | null {
+  if (!node || node.type !== 'ObjectExpression') return null;
+  const out: Record<string, string | number | boolean> = {};
+  for (const prop of node.properties ?? []) {
+    if (prop.type !== 'Property' || prop.computed) return null;
+    const key = prop.key?.name ?? prop.key?.value;
+    if (!key) return null;
+    const lit = getStaticLiteral(prop.value);
+    if (!lit.ok) return null;
+    out[key] = lit.value;
+  }
+  return out;
 }
 
 function isFnExpr(node: AstNode | null | undefined): boolean {
@@ -96,7 +176,7 @@ interface ChainStep {
 }
 
 interface UnwrappedChain {
-  primitiveName: string; // canonical name e.g. 'Column'
+  primitiveName: string;
   rootArgs: AstNode[];
   steps: ChainStep[];
 }
@@ -141,16 +221,30 @@ interface LowerCtx {
   source: string;
   sheet: AtomicCssSheet;
   primAliases: Map<string, string>;
+  reactiveParams: Set<string>;
+  warnings: CompileWarning[];
   helperImports: Set<string>;
   templates: string[];
   stats: CompileStats;
-  /** Rewritten source for nested dynamic subtrees (like Match/List callbacks) */
   rewriteNestedExpr: (node: AstNode) => string;
 }
 
 interface ElementBuildResult {
   html: string;
   bindings: Binding[];
+}
+
+function warnUnwrappedRead(ctx: LowerCtx, argNode: AstNode | undefined, contextName: string): void {
+  if (!argNode || isFnExpr(argNode)) return;
+  const hit = findDirectParamMemberRead(argNode, ctx.reactiveParams);
+  if (hit) {
+    const { line, column } = offsetToLineCol(ctx.source, argNode.start);
+    ctx.warnings.push({
+      message: `[Kanso] Unwrapped reactive model read "${hit}" in ${contextName}. Wrap reactive values in an arrow function: () => ${hit}`,
+      line,
+      column,
+    });
+  }
 }
 
 function lowerElement(
@@ -166,24 +260,26 @@ function lowerElement(
 
   let tag = meta.tag;
   const classes = new Set<string>();
-  ctx.sheet.addStatic(meta.baseClass);
-  classes.add(meta.baseClass);
+  if (meta.baseClass) {
+    ctx.sheet.addStatic(meta.baseClass);
+    classes.add(meta.baseClass);
+  }
   if (meta.extraClass) classes.add(meta.extraClass);
 
   const attrs = new Map<string, string>();
+  if (meta.defaultType) attrs.set('type', meta.defaultType);
+
   const bindings: Binding[] = [];
   const childNodesHtml: string[] = [];
   let childIndex = 0;
 
-  // Handle root args
-  if (meta.hasTextArg && chain.rootArgs[0]) {
-    const arg = chain.rootArgs[0];
+  const bindTextArg = (arg: AstNode) => {
     const lit = getStaticLiteral(arg);
     if (lit.ok) {
       childNodesHtml.push(escapeHtml(String(lit.value)));
       childIndex++;
     } else {
-      // Single space placeholder text node so _walk reaches a real Text node
+      warnUnwrappedRead(ctx, arg, `${chain.primitiveName}(...)`);
       childNodesHtml.push(' ');
       const textPath = [...path, childIndex];
       childIndex++;
@@ -197,12 +293,26 @@ function lowerElement(
       });
       ctx.stats.dynamicSlotsBound++;
     }
+  };
+
+  // Handle root args
+  if (meta.isOption) {
+    const valArg = chain.rootArgs[0];
+    const labelArg = chain.rootArgs[1];
+    if (!valArg || !labelArg) return null;
+    const vLit = getStaticLiteral(valArg);
+    if (!vLit.ok) return null;
+    attrs.set('value', String(vLit.value));
+    bindTextArg(labelArg);
+  } else if (meta.hasTextArg && chain.rootArgs[0]) {
+    bindTextArg(chain.rootArgs[0]);
   } else if (meta.hasSrcArg && chain.rootArgs[0]) {
     const arg = chain.rootArgs[0];
     const lit = getStaticLiteral(arg);
     if (lit.ok) {
       attrs.set('src', String(lit.value));
     } else {
+      warnUnwrappedRead(ctx, arg, 'Image(...)');
       ctx.helperImports.add('_attr');
       const exprSrc = isFnExpr(arg)
         ? ctx.source.slice(arg.start, arg.end)
@@ -218,7 +328,10 @@ function lowerElement(
       if (prop.type !== 'Property' || prop.computed) return null;
       const key = prop.key?.name ?? prop.key?.value;
       const lit = getStaticLiteral(prop.value);
-      if (!lit.ok) return null;
+      if (!lit.ok) {
+        warnUnwrappedRead(ctx, prop.value, `${chain.primitiveName}({ ${key} })`);
+        return null;
+      }
       switch (key) {
         case 'gap':
           classes.add(ctx.sheet.gap(lit.value as number | string));
@@ -264,7 +377,6 @@ function lowerElement(
           bindings.push(...loweredChild.bindings);
           childIndex++;
         } else {
-          // Opaque / control-flow child (Match, List, nested view, expression)
           childNodesHtml.push('<!---->');
           const anchorPath = [...path, childIndex];
           childIndex++;
@@ -292,11 +404,33 @@ function lowerElement(
       continue;
     }
     if (step.name === 'onInput' && a0) {
+      ctx.helperImports.add('_input');
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `_input(${t}, ${fnSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'onChange' && a0) {
       ctx.helperImports.add('_on');
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "input", (_e) => (${fnSrc})(_e.target.value, _e));`,
+        code: (t) =>
+          `_on(${t}, "change", (_e) => { const _el = _e.target; (${fnSrc})(_el.value, Boolean(_el.checked), _e); });`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'onSubmit' && a0) {
+      ctx.helperImports.add('_on');
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) =>
+          `_on(${t}, "submit", (_e) => { _e.preventDefault(); (${fnSrc})(new FormData(_e.currentTarget), _e); });`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -318,8 +452,11 @@ function lowerElement(
       if (lit.ok) {
         classes.add(ctx.sheet.addStatic(`_t_${lit.value}`));
       } else {
+        warnUnwrappedRead(ctx, a0, '.tone(...)');
         ctx.helperImports.add('_style');
-        const exprSrc = ctx.source.slice(a0.start, a0.end);
+        const exprSrc = isFnExpr(a0)
+          ? ctx.source.slice(a0.start, a0.end)
+          : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
           code: (t) =>
@@ -338,9 +475,12 @@ function lowerElement(
             : ctx.sheet.color(String(lit.value))
         );
       } else {
+        warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
         ctx.helperImports.add('_style');
         const prop = step.name === 'bg' ? 'background' : 'color';
-        const exprSrc = ctx.source.slice(a0.start, a0.end);
+        const exprSrc = isFnExpr(a0)
+          ? ctx.source.slice(a0.start, a0.end)
+          : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
           code: (t) => `_style(${t}, "${prop}", ${exprSrc});`,
@@ -354,8 +494,11 @@ function lowerElement(
       if (lit.ok) {
         classes.add(ctx.sheet.opacity(Number(lit.value)));
       } else {
+        warnUnwrappedRead(ctx, a0, '.opacity(...)');
         ctx.helperImports.add('_style');
-        const exprSrc = ctx.source.slice(a0.start, a0.end);
+        const exprSrc = isFnExpr(a0)
+          ? ctx.source.slice(a0.start, a0.end)
+          : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
           code: (t) => `_style(${t}, "opacity", () => String((${exprSrc})()));`,
@@ -364,17 +507,20 @@ function lowerElement(
       }
       continue;
     }
-    if ((step.name === 'value' || step.name === 'disabled') && a0) {
+    if ((step.name === 'value' || step.name === 'disabled' || step.name === 'checked') && a0) {
       const lit = getStaticLiteral(a0);
       if (lit.ok) {
-        if (step.name === 'disabled') {
-          if (lit.value) attrs.set('disabled', '');
+        if (step.name === 'disabled' || step.name === 'checked') {
+          if (lit.value) attrs.set(step.name, '');
         } else {
           attrs.set('value', String(lit.value));
         }
       } else {
+        warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
         ctx.helperImports.add('_attr');
-        const exprSrc = ctx.source.slice(a0.start, a0.end);
+        const exprSrc = isFnExpr(a0)
+          ? ctx.source.slice(a0.start, a0.end)
+          : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
           code: (t) => `_attr(${t}, "${step.name}", ${exprSrc});`,
@@ -391,8 +537,11 @@ function lowerElement(
       if (vLit.ok) {
         attrs.set(attrName, String(vLit.value));
       } else {
+        warnUnwrappedRead(ctx, a1, `.aria("${kLit.value}", ...)`);
         ctx.helperImports.add('_attr');
-        const exprSrc = ctx.source.slice(a1.start, a1.end);
+        const exprSrc = isFnExpr(a1)
+          ? ctx.source.slice(a1.start, a1.end)
+          : `() => (${ctx.source.slice(a1.start, a1.end)})`;
         bindings.push({
           path,
           code: (t) => `_attr(${t}, "${attrName}", ${exprSrc});`,
@@ -402,12 +551,45 @@ function lowerElement(
       continue;
     }
 
+    if ((step.name === 'hover' || step.name === 'focus' || step.name === 'active') && a0) {
+      const spec = parseStaticObject(a0) as StateStyleSpec | null;
+      if (!spec) return null;
+      for (const cls of ctx.sheet.pseudoState(step.name, spec)) classes.add(cls);
+      continue;
+    }
+    if ((step.name === 'sm' || step.name === 'md' || step.name === 'lg') && a0) {
+      const spec = parseStaticObject(a0) as ResponsiveSpec | null;
+      if (!spec) return null;
+      for (const cls of ctx.sheet.responsive(step.name, spec)) classes.add(cls);
+      continue;
+    }
+
     // Static-only modifiers
     const lit = getStaticLiteral(a0);
+    if (a0 && !lit.ok) {
+      warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
+    }
     switch (step.name) {
       case 'as':
         if (!lit.ok) return null;
         tag = String(lit.value);
+        if (tag !== 'button') attrs.delete('type');
+        break;
+      case 'type':
+        if (!lit.ok) return null;
+        attrs.set('type', String(lit.value));
+        break;
+      case 'name':
+        if (!lit.ok) return null;
+        attrs.set('name', String(lit.value));
+        break;
+      case 'rows':
+        if (!lit.ok) return null;
+        attrs.set('rows', String(lit.value));
+        break;
+      case 'forId':
+        if (!lit.ok) return null;
+        attrs.set('for', String(lit.value));
         break;
       case 'gap':
         if (!lit.ok) return null;
@@ -526,7 +708,6 @@ function lowerElement(
         }
         break;
       default:
-        // Unknown modifier — fall back cleanly to runtime builder
         return null;
     }
   }
@@ -583,17 +764,17 @@ export function compileKanso(
     atomicRulesGenerated: 0,
   };
 
-  // Fast skip when file doesn't import @kanso/core
   if (!code.includes('@kanso/core')) {
-    return { code, css: '', rules: [], stats: emptyStats, transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
   }
 
   const parsed = parseSync(id, code);
   if (parsed.errors.length > 0) {
-    return { code, css: '', rules: [], stats: emptyStats, transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
   }
 
   const primAliases = new Map<string, string>();
+  const viewAliases = new Set<string>();
   let insertAfterImportsPos = 0;
 
   for (const stmt of (parsed.program as AstNode).body) {
@@ -604,8 +785,9 @@ export function compileKanso(
           if (spec.type === 'ImportSpecifier') {
             const importedName = spec.imported?.name ?? spec.imported?.value;
             const localName = spec.local?.name;
-            if (importedName && localName && importedName in PRIMITIVE_META) {
-              primAliases.set(localName, importedName);
+            if (importedName && localName) {
+              if (importedName in PRIMITIVE_META) primAliases.set(localName, importedName);
+              if (importedName === 'view') viewAliases.add(localName);
             }
           }
         }
@@ -614,7 +796,7 @@ export function compileKanso(
   }
 
   if (primAliases.size === 0) {
-    return { code, css: '', rules: [], stats: emptyStats, transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
   }
 
   const localSheet = sharedSheet ?? new AtomicCssSheet();
@@ -622,7 +804,36 @@ export function compileKanso(
   const ms = new MagicString(code);
   const helperImports = new Set<string>();
   const templates: string[] = [];
+  const warnings: CompileWarning[] = [];
   const stats: CompileStats = { ...emptyStats };
+  const reactiveParams = new Set<string>();
+
+  // Collect model parameter names in `view(Model, (m) => ...)` for compile-time lints
+  const collectViewParams = (n: AstNode | null | undefined) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) {
+      for (const item of n) collectViewParams(item);
+      return;
+    }
+    if (
+      n.type === 'CallExpression' &&
+      n.callee?.type === 'Identifier' &&
+      viewAliases.has(n.callee.name) &&
+      n.arguments?.length === 2 &&
+      isFnExpr(n.arguments[1])
+    ) {
+      const firstParam = n.arguments[1].params?.[0];
+      if (firstParam?.type === 'Identifier') {
+        reactiveParams.add(firstParam.name);
+      }
+    }
+    for (const k of Object.keys(n)) {
+      if (k === 'start' || k === 'end' || k === 'type') continue;
+      const val = n[k];
+      if (val && typeof val === 'object') collectViewParams(val);
+    }
+  };
+  collectViewParams(parsed.program as AstNode);
 
   const rewriteNestedExpr = (exprNode: AstNode): string => {
     const subMs = new MagicString(code.slice(exprNode.start, exprNode.end));
@@ -652,6 +863,8 @@ export function compileKanso(
       source: code,
       sheet: localSheet,
       primAliases,
+      reactiveParams,
+      warnings,
       helperImports,
       templates,
       stats,
@@ -666,6 +879,8 @@ export function compileKanso(
     source: code,
     sheet: localSheet,
     primAliases,
+    reactiveParams,
+    warnings,
     helperImports,
     templates,
     stats,
@@ -695,7 +910,7 @@ export function compileKanso(
   visitTop(parsed.program as AstNode);
 
   if (templates.length === 0) {
-    return { code, css: '', rules: [], stats: emptyStats, transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings, transformed: false };
   }
 
   stats.atomicRulesGenerated = localSheet.sizeCount - prevRuleCount;
@@ -707,12 +922,20 @@ export function compileKanso(
 
   ms.appendLeft(insertAfterImportsPos, `${runtimeImportLine}\n${tplDecls}\n`);
 
+  const map = ms.generateMap({
+    source: id,
+    includeContent: true,
+    hires: true,
+  });
+
   const rules = Array.from(localSheet.entries());
   return {
     code: ms.toString(),
+    map,
     css: localSheet.toCss(),
     rules,
     stats,
+    warnings,
     transformed: true,
   };
 }

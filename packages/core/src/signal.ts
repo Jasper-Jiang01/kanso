@@ -1,10 +1,12 @@
-// Push-Pull Glitch-Free Signal Kernel with Ownership Tree
+// Push-Pull Glitch-Free Signal Kernel with Ownership Tree, Cycle Detection & Error Boundaries
 
 const CLEAN = 0;
 const CHECK = 1;
 const DIRTY = 2;
+const COMPUTING = 3;
 
 type Cleanup = () => void;
+export type ErrorHandler = (err: Error) => void;
 
 interface Source {
   v: number;
@@ -42,6 +44,7 @@ export interface Owner {
   ch: Set<Owner> | null;
   c: Cleanup[] | null;
   ef: Set<EffectNode> | null;
+  eh: ErrorHandler | null;
   z: boolean;
 }
 
@@ -54,14 +57,28 @@ let flushScheduled = false;
 let flushing = false;
 const effectQueue: EffectNode[] = [];
 
-const makeOwner = (p: Owner | null): Owner => {
-  const o: Owner = { p, ch: null, c: null, ef: null, z: false };
+const makeOwner = (p: Owner | null, eh: ErrorHandler | null = null): Owner => {
+  const o: Owner = { p, ch: null, c: null, ef: null, eh, z: false };
   if (p) (p.ch ??= new Set()).add(o);
   return o;
 };
 
 export const getOwner = (): Owner | null => activeOwner;
-export const createChildOwner = (p: Owner | null = activeOwner): Owner => makeOwner(p);
+export const createChildOwner = (
+  p: Owner | null = activeOwner,
+  eh: ErrorHandler | null = null
+): Owner => makeOwner(p, eh);
+
+export function handleError(err: unknown, owner: Owner | null = activeOwner): void {
+  const error = err instanceof Error ? err : new Error(String(err));
+  for (let cur = owner; cur; cur = cur.p) {
+    if (cur.eh && !cur.z) {
+      cur.eh(error);
+      return;
+    }
+  }
+  throw error;
+}
 
 export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
   const po = activeOwner, ps = activeSub, pe = activeEffect;
@@ -130,7 +147,7 @@ function track(src: Source): void {
 }
 
 function markSub(sub: Subscriber, st: number): void {
-  if (sub.st >= st) return;
+  if (sub.st === COMPUTING || sub.st >= st) return;
   const prev = sub.st;
   sub.st = st;
   if (sub.k === 1) {
@@ -160,11 +177,13 @@ function depsChanged(sub: Subscriber): boolean {
 }
 
 function updateDerived<T>(n: DerivedNode<T>): void {
+  if (n.st === COMPUTING) throw new Error('Kanso: circular derived');
   if (n.st === CLEAN) return;
   if (n.st === CHECK && !depsChanged(n)) {
     n.st = CLEAN;
     return;
   }
+  n.st = COMPUTING;
   unlinkDeps(n);
   const ps = activeSub, pe = activeEffect;
   activeSub = n;
@@ -172,6 +191,9 @@ function updateDerived<T>(n: DerivedNode<T>): void {
   let next: T;
   try {
     next = n.f();
+  } catch (err) {
+    n.st = DIRTY;
+    throw err;
   } finally {
     activeSub = ps;
     activeEffect = pe;
@@ -193,6 +215,8 @@ function runEffect(e: EffectNode): void {
   activeOwner = e.o;
   try {
     e.f();
+  } catch (err) {
+    handleError(err, e.o);
   } finally {
     activeSub = ps;
     activeOwner = po;
@@ -204,14 +228,25 @@ function flushEffects(): void {
   if (flushing) return;
   flushing = true;
   flushScheduled = false;
+  let guard = 0;
   try {
     while (effectQueue.length) {
+      if (++guard > 1000) {
+        effectQueue.length = 0;
+        throw new Error('Kanso: effect loop');
+      }
       const e = effectQueue.shift()!;
       e.q = false;
-      if (!e.z && (e.st === DIRTY || (e.st === CHECK && depsChanged(e)))) {
-        runEffect(e);
-      } else {
-        e.st = CLEAN;
+      if (!e.z) {
+        try {
+          if (e.st === DIRTY || (e.st === CHECK && depsChanged(e))) {
+            runEffect(e);
+          } else {
+            e.st = CLEAN;
+          }
+        } catch (err) {
+          handleError(err, e.o);
+        }
       }
     }
   } finally {

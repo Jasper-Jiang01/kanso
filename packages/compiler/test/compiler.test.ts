@@ -116,4 +116,37 @@ export const Panel = (m: any) =>
     expect(res.code).not.toContain('Text(');
     expect(res.code).toContain('_mount(');
   });
+
+  it('generates valid SourceMaps, lowers hover/responsive/form primitives, and warns on unwrapped model reads', () => {
+    const source = `
+import { Form, Grid, Input, Checkbox, Button, Text, view } from '@kanso/core';
+
+export const FormView = view({} as any, (m: any) =>
+  Form({ gap: 12 })
+    .onSubmit(m.save)
+    .children(
+      Grid({ cols: 1 }).md({ cols: 2, gap: 16 }).children(
+        Input().name('user').value(() => m.user).onInput(m.setUser),
+        Checkbox().checked(() => m.ok)
+      ),
+      Button('提交').type('submit').hover({ translateY: -1, opacity: 0.95 }),
+      Text(m.unwrappedTitle)
+    )
+);
+`;
+
+    const res = compileKanso(source, 'form-view.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.map).not.toBeNull();
+    expect(res.map?.mappings.length).toBeGreaterThan(0);
+    expect(res.code).toContain('_input(');
+    expect(res.code).toContain('new FormData(');
+    expect(res.css).toContain('@media(min-width:768px)');
+    expect(res.css).toContain(':hover{');
+
+    // Verify compile-time reactivity lint warning caught unwrapped `m.unwrappedTitle`
+    expect(res.warnings.length).toBe(1);
+    expect(res.warnings[0].message).toContain('m.unwrappedTitle');
+    expect(res.warnings[0].line).toBe(13);
+  });
 });

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-async function measure(label, entry) {
+async function measure(label, entry, external = []) {
   const result = await build({
     entryPoints: [path.join(root, entry)],
     bundle: true,
@@ -14,6 +14,7 @@ async function measure(label, entry) {
     target: 'es2022',
     write: false,
     treeShaking: true,
+    external,
   });
   const code = result.outputFiles[0].contents;
   const raw = code.byteLength;
@@ -29,10 +30,15 @@ async function measure(label, entry) {
 
 const runtime = await measure('@kanso/core/runtime', 'packages/core/src/runtime.ts');
 await measure('@kanso/core/model', 'packages/core/src/model.ts');
+const routerSize = await measure('@kanso/router (standalone)', 'packages/router/src/index.ts', ['@kanso/core/runtime']);
 await measure('@kanso/core (full)', 'packages/core/src/index.ts');
 
 if (runtime.gzip > 3072) {
   console.error(`FAIL: @kanso/core/runtime gzip size ${runtime.gzip} B exceeds 3072 B (3 KB) target.`);
   process.exit(1);
 }
-console.log('PASS: @kanso/core/runtime is under 3 KB gzipped!');
+if (routerSize.gzip > 2048) {
+  console.error(`FAIL: @kanso/router gzip size ${routerSize.gzip} B exceeds 2048 B (2 KB) target.`);
+  process.exit(1);
+}
+console.log('PASS: @kanso/core/runtime (< 3 KB) and @kanso/router (< 2 KB) meet production size budgets!');
