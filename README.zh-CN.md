@@ -155,16 +155,12 @@ flowchart LR
 ### 1. 简流 FlowBoard（`examples/flowboard`）—— Linear / 飞书项目级 B2B 敏捷协同工作台
 涵盖 `@kanso/router` 多路由切换、四列看板跨列原生拖拽、每列独立局部状态（`ColumnQuickDraft.create()`）快捷建单、列表行内双击原地重命名与多选批量流转、`⌘K` 全局键盘命令面板、实时负载可视化与 `localStorage` 自动持久化。
 
-<img src="./docs/assets/flowboard.png" alt="简流 FlowBoard — 100% 纯 TS Kanso 构建" width="100%" />
-
 ```bash
 pnpm --filter @kanso/flowboard dev
 ```
 
 ### 2. 淘宝商城 PC 版还原（`examples/taobao`）—— 高信息密度 B2C 电商交易闭环
 涵盖 `AbortSignal` 防竞态类目/搜索异步引擎、中文 IME 保护搜索胶囊、细粒度 $O(1)$ 秒杀倒计时、商品多规格 SKU 弹窗，以及实时联动的跨店满减算价引擎（`每满 ¥300 减 ¥40` + 88VIP 红包叠加 + DevTools 时间旅行）。
-
-<img src="./docs/assets/taobao.png" alt="淘宝商城还原 — 100% 纯 TS Kanso 构建" width="100%" />
 
 ```bash
 pnpm --filter @kanso/taobao dev

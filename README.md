@@ -154,16 +154,12 @@ Both flagship applications below are built in **100% pure `.ts` with zero `.tsx`
 ### 1. FlowBoard (`examples/flowboard`) — Linear-Grade B2B Agile SaaS Workspace
 Multi-route SPA (`@kanso/router`), native cross-column Kanban Drag & Drop, per-column isolated `ColumnQuickDraft.create()` quick-add inputs, table view with 1-pass double-click inline title rename & batch mutations, `⌘K` keyboard-navigable Spotlight command palette, live workload charts, and automatic `localStorage` persistence.
 
-<img src="./docs/assets/flowboard.png" alt="FlowBoard — Built with 100% Pure TypeScript Kanso" width="100%" />
-
 ```bash
 pnpm --filter @kanso/flowboard dev
 ```
 
 ### 2. Taobao Storefront (`examples/taobao`) — High-Density B2C E-Commerce Mall
 Full e-commerce storefront featuring an `AbortSignal` race-protected category/search `$resource` engine, CJK IME-safe search capsule, fine-grained $O(1)$ flash-sale countdown ticker, SKU quick-view picker, and live cross-store tiered promotion engine (`每满 ¥300 减 ¥40` + 88VIP coupon stacking + DevTools Time-Travel).
-
-<img src="./docs/assets/taobao.png" alt="Taobao Storefront — Built with 100% Pure TypeScript Kanso" width="100%" />
 
 ```bash
 pnpm --filter @kanso/taobao dev
