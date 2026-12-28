@@ -33,6 +33,7 @@ await measure('@kanso/core/model', 'packages/core/src/model.ts');
 await measure('@kanso/core/virtual', 'packages/core/src/virtual.ts', ['./signal.js', './dom.js']);
 const routerSize = await measure('@kanso/router (standalone)', 'packages/router/src/index.ts', ['@kanso/core/runtime']);
 await measure('@kanso/devtools (standalone)', 'packages/devtools/src/index.ts', ['@kanso/core/runtime']);
+await measure('@kanso/testing (standalone)', 'packages/testing/src/index.ts', ['@kanso/core']);
 await measure('@kanso/ssr (server+client)', 'packages/ssr/src/index.ts', ['@kanso/core']);
 await measure('@kanso/core (full)', 'packages/core/src/index.ts');
 

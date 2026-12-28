@@ -1,60 +1,67 @@
-# Kanso（简素）v0.4
+**English** | [简体中文](./README.zh-CN.md)
+
+# Kanso (简素) v0.4
 
 **Zero-JSX, Zero-HTML-Template, AI-Native & Compile-First Frontend Architecture.**
 
-Kanso 是一套跳出 React / Vue / Angular 同质化范式的前端架构，围绕三个核心设计展开：
+Kanso is a differentiated frontend architecture that steps completely outside the 30-year markup-and-VDOM paradigm shared by React, Vue, and Angular:
 
-1. **纯 TypeScript 声明式布局原语**：用标准 `.ts` 链式原语（`Column`、`Row`、`Grid`、`Form`、`Text`、`Button`、`Input`、`Select`、`Checkbox`、`Dialog`、`Popover`、`VirtualList` 等）替代 JSX 与 HTML 模板，支持 `.hover()/.focus()` 伪类与 `.sm()/.md()/.lg()` 响应式断点，原生 TS IDE 100% 开箱即用。
-2. **脱离 UI 的独立状态图（`model`）与词法作用域共享**：状态、惰性派生（`.derived`）、内建异步竞态取消（`.resource` + `AbortSignal`）完全独立于组件树之外；通过 `createToken / provide / inject` 在 `Owner` 树共享局部依赖（零 `<Provider>` 标签套娃），天然支持**状态 100% 保留的 HMR** 与 **`@kanso/devtools` 时间旅行回滚**。
-3. **构建期静态蒸发 + 原地无损水合 SSR**：基于 Rust 原生 `oxc-parser` 将静态布局树蒸发为原生 `<template>` 克隆指令与去重原子 CSS；配合 `@kanso/ssr` 实现零外部依赖服务端流式渲染与 `Island` **原地无损 DOM 接管水合 + 首次点击事件重放**。
+1. **Pure TypeScript Declarative Spatial Primitives** — Express structure, layout, forms, pseudo-states (`.hover()`, `.focus()`), responsive breakpoints (`.sm()`, `.md()`, `.lg()`), native overlays (`Dialog`, `Popover`, `Portal`), exit animations (`onExit`, `withViewTransition`), and 100k-row virtualized lists (`VirtualList`) as standard `.ts` chains. Zero JSX, zero HTML templates, 100% native TypeScript IDE support with no custom LSP.
+2. **Detached State-Graph Model (`model`) & Zero-Provider Lexical Scopes** — State, lazy memoized derivations (`.derived()`), `AbortSignal`-managed async resources (`.resource()`), and batched transitions (`.actions()`) live outside the UI tree. Share scoped models across subtrees via `createToken / provide / inject` on the `Owner` tree (zero `<Provider>` wrapper tags), unlocking **state-preserving HMR** and **atomic Time-Travel rollback (`@kanso/devtools`)**.
+3. **Oxc AOT Static Lowering & Non-Destructive In-Place SSR** — Rust-native `oxc-parser` evaporates static builder trees at build time into native `<template>` clones (`_tpl`) and deduplicated atomic CSS, binding only dynamic slots in $O(1)$. `@kanso/ssr` delivers zero-dependency streaming SSR, `AsyncLocalStorage`-isolated concurrent `renderSSRAsync`, and **in-place DOM hydration** (`Island` / `hydrateIslands`) that preserves element identity, focus, and first-interaction events.
 
-详见 [ARCHITECTURE.md](./ARCHITECTURE.md) 与 AI 代码生成规范 [llms.txt](./llms.txt)。
+See [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/kanso-architecture.md](./.agent/rules/kanso-architecture.md), and [llms.txt](./llms.txt).
 
-## 包结构与实测体积（`pnpm size`）
+## Packages & Verified Bundle Sizes (`pnpm size`)
 
-| 包 / 入口 | 职责 | Gzip | Brotli |
+| Package / Entry | Responsibility | Gzip | Brotli |
 | :--- | :--- | ---: | ---: |
-| `@kanso/core/runtime` | 编译目标核心运行时（Push-Pull Signal、多节点 LIS `List`、中文 IME 保护、原地水合游标） | **2.99 KB** | **2.75 KB** |
-| `@kanso/core/model` | 脱离 DOM 的独立状态图与 `AbortSignal` 异步资源原语 | **1.64 KB** | **1.50 KB** |
-| `@kanso/core/virtual` | 10 万行级模运算槽位池化虚拟滚动 `VirtualList` | **0.97 KB** | **0.86 KB** |
-| `@kanso/router` | 类型安全信号路由（动态参数、Query、`lazy` 代码分割、`preload` 并行预取） | **1.90 KB** | **1.70 KB** |
-| `@kanso/devtools` | 实时状态图监控面板 + 多快照时间旅行回滚（Time-Travel） | **1.96 KB** | **1.66 KB** |
-| `@kanso/ssr` | 零依赖服务端渲染、`ReadableStream` 流式输出、原地无损 DOM 接管水合与 `Island` | **4.15 KB** | **3.74 KB** |
-| `@kanso/compiler` | 基于 `oxc-parser` 的静态降维编译器、高精度 SourceMap、防呆诊断与响应式原子 CSS | 构建期 | 构建期 |
-| `@kanso/vite-plugin` | Vite 插件（增量原子 CSS 注入、状态保留 HMR、编译统计导出） | 构建期 | 构建期 |
-| `create-kanso` | 官方一键脚手架（支持 `spa`、`widget` 3KB 嵌入式 Web Component、`ssr` 边缘岛屿模板） | CLI | CLI |
+| `@kanso/core/runtime` | AOT target core runtime (Push-Pull Signal, multi-node LIS `List`, CJK IME guard, hydration cursor) | **2.99 KB** | **2.75 KB** |
+| `@kanso/core/model` | DOM-free detached State Graph & `AbortSignal` async resource primitive | **1.64 KB** | **1.50 KB** |
+| `@kanso/core/virtual` | 100k-row modulo-pooled virtual scroller `VirtualList` | **0.97 KB** | **0.86 KB** |
+| `@kanso/router` | Type-safe signal router (dynamic params, query, `lazy` code-split, `preload`, View Transitions) | **1.90 KB** | **1.70 KB** |
+| `@kanso/devtools` | Live State-Graph monitor HUD + multi-snapshot Time-Travel rollback | **1.96 KB** | **1.66 KB** |
+| `@kanso/testing` | Headless `testModel` harness & zero-`act()` `mountTest` spatial view harness | **~1.4 KB** | **~1.2 KB** |
+| `@kanso/ssr` | Zero-dep server renderer, concurrent `renderSSRAsync`, `ReadableStream` & in-place `Island` hydration | **4.15 KB** | **3.74 KB** |
+| `@kanso/compiler` | `oxc-parser` static lowering compiler, SourceMaps, reactivity lint diagnostics & atomic CSS | Build-time | Build-time |
+| `@kanso/vite-plugin` | Vite plugin (incremental atomic CSS, model & view state-preserving HMR, build telemetry) | Build-time | Build-time |
+| `create-kanso` | Official project scaffolder (`spa`, `< 3 KB` Web Component `widget`, and edge `ssr` templates) | CLI | CLI |
 
-## 实测基准压测（`pnpm bench`，Node v26）
+## Benchmarks (`pnpm bench`, Node v26)
 
-| 压测项 | 实测耗时 / 吞吐量 | 说明 |
+| Benchmark | Throughput / Latency | Notes |
 | :--- | :--- | :--- |
-| **菱形信号同步传播（100,000 次）** | **1,875,000+ ops/sec**（~0.53 µs/次） | `A -> B, C -> D` 无闪烁单次收敛 |
-| **AOT `<template>` 1,000 行首次挂载** | **~14.7 ms** | 克隆模板 + 2,000 个动态文本槽位绑定 |
-| **1,000 行列表内 O(1) 单行更新** | **~71.7 µs / 次** | 不触发列表 Diff，仅更新目标文本节点 |
-| **1,000 行 LIS 整体倒序重排** | **~3.6 ms** | 100% 复用原有 DOM 节点，零节点重建 |
-| **100,000 行 `VirtualList` 首次挂载** | **~2.2 ms** | 10 万条数据仅创建 14 个池化 DOM 槽位 |
-| **100,000 行 `VirtualList` 大跨度滚动** | **~86.5 µs / 帧** | 仅占用 120Hz 单帧预算（8.3ms）的 ~1% |
-| **`@kanso/ssr` 服务端 `renderToString`** | **~89,000+ pages/sec**（~11 µs/页） | 零 jsdom/happy-dom 外部运行时依赖 |
-| **1,000 格高频行情（5% 跳动：VDOM vs Kanso）** | **84.7 µs vs 422.1 µs（快 5.0×）** | 随页面规模增长，Kanso 保持 $O(\Delta)$ 恒定耗时 |
+| **Diamond Signal Propagation (100,000 sync flushes)** | **1,875,000+ ops/sec** (~0.53 µs/op) | Glitch-free single convergence on `A -> B, C -> D` |
+| **AOT `<template>` 1,000-Row Initial Mount** | **~14.7 ms** | Template cloning + 2,000 reactive text slot bindings |
+| **Single-Row $O(1)$ Patch (inside 1,000-row list)** | **~71.7 µs / update** | Bypasses list diffing; mutates target `Text.data` directly |
+| **1,000-Row LIS Full Reverse** | **~3.6 ms** | 100% DOM node reuse, zero element recreation |
+| **100,000-Row `VirtualList` Initial Mount** | **~2.2 ms** | Mounts only 14 pooled DOM slots for 100,000 items |
+| **100,000-Row `VirtualList` Deep Scroll Sweep** | **~86.5 µs / frame** | ~1% of a 120Hz frame budget (8.3 ms) |
+| **`@kanso/ssr` `renderToString` Throughput** | **89,000+ pages/sec** (~11 µs/page) | Zero `jsdom` / `happy-dom` server dependency |
+| **1,000-Cell Live Ticker (5% delta: VDOM vs Kanso)** | **84.7 µs vs 422.1 µs (5.0× faster)** | $O(\Delta)$ constant update cost independent of tree size |
 
-## AI 原生开发与一键脚手架
+## AI-Native Tooling & Project Scaffolding
 
-* **AI 零幻觉规范**：内置 [llms.txt](./llms.txt) 与 [.agent/skills/kanso/SKILL.md](./.agent/skills/kanso/SKILL.md)，让任意 AI Coding Agent 一次性生成纯正 Kanso 代码与无 DOM 逻辑单测。
-* **创建新项目（3 种突破口模板）**：
+* **Zero-Hallucination AI Guardrails**: Ships with [llms.txt](./llms.txt), [.agent/rules/kanso-architecture.md](./.agent/rules/kanso-architecture.md), and [.agent/skills/kanso/SKILL.md](./.agent/skills/kanso/SKILL.md) so AI Coding Agents generate idiomatic pure-TS Kanso code and DOM-free model tests on the first pass.
+* **Scaffold a New Project**:
   ```bash
-  npx create-kanso my-app --template spa       # 多路由 SPA + DevTools
-  npx create-kanso my-widget --template widget # < 3KB Web Component 微件（可嵌入任意 React/Vue 项目）
-  npx create-kanso my-edge --template ssr      # 边缘流式 SSR + 原地无损水合 Island
+  npx create-kanso my-app --template spa       # Multi-route SPA + DevTools
+  npx create-kanso my-widget --template widget # < 3KB Web Component widget (embeddable in React/Vue)
+  npx create-kanso my-edge --template ssr      # Streaming Edge SSR + in-place hydrated Islands
   ```
 
-## 快速开始
+## Quick Start
 
 ```bash
 pnpm install
-pnpm dev        # 启动交互工作台（含 #/arena VDOM vs Kanso 同屏竞技场、10 万行虚拟列表 & DevTools）
-pnpm test       # 运行 9 个套件共 36 项单元/路由/SSR/HMR/脚手架测试
-pnpm typecheck  # 严格 TypeScript 类型检查
-pnpm size       # 测量并校验运行时体积红线
-pnpm bench      # 运行可复现架构性能基准压测（含 VDOM vs Kanso 正面对决）
-pnpm build      # 构建全部包标准 dist 产物与示例生产包
+pnpm dev        # Launch interactive workbench (includes #/arena VDOM vs Kanso Arena, 100k VirtualList & DevTools)
+pnpm test       # Run all unit, router, SSR, HMR, testing-harness & scaffolder suites
+pnpm typecheck  # Strict TypeScript typecheck across all workspace packages
+pnpm size       # Enforce production gzip/brotli runtime budgets
+pnpm bench      # Run reproducible architecture benchmark suite
+pnpm build      # Build all package dist artifacts and demo production bundle
 ```
+
+## License
+
+[MIT](./LICENSE)
