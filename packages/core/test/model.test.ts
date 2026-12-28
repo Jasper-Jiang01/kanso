@@ -89,4 +89,51 @@ describe('Detached State-Graph Model', () => {
 
     UserModel.dispose();
   });
+
+  it('supports Pythonic flat object style with native `get` derived properties and auto-bound methods', () => {
+    let summaryComputes = 0;
+
+    const Cart = model({
+      qty: 2,
+      price: 150,
+      vip: false,
+
+      // Declared BEFORE `subtotal` — order-independent lazy derived evaluation!
+      get payable(): number {
+        summaryComputes++;
+        return Math.max(0, this.subtotal - (this.vip ? 25 : 0));
+      },
+      get subtotal(): number {
+        return this.qty * this.price;
+      },
+
+      add(delta = 1) {
+        this.qty += delta;
+      },
+      claimVip() {
+        this.vip = true;
+      },
+    });
+
+    expect(Cart.subtotal).toBe(300);
+    expect(Cart.payable).toBe(300);
+    // Cached Push-Pull derived: repeated read does not recompute
+    expect(Cart.payable).toBe(300);
+    expect(summaryComputes).toBe(1);
+
+    // Passing unbound method reference `const inc = Cart.add; inc(1)` preserves `this` and batches!
+    const unboundAdd = Cart.add;
+    unboundAdd(1);
+    expect(Cart.qty).toBe(3);
+    expect(Cart.payable).toBe(450);
+    expect(summaryComputes).toBe(2);
+
+    // `.create()` isolates independent instances with the same getters & methods
+    const copy = Cart.create({ qty: 1, vip: true });
+    expect(copy.payable).toBe(125);
+    expect(Cart.payable).toBe(450);
+
+    copy.dispose();
+    Cart.dispose();
+  });
 });

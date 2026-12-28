@@ -307,4 +307,45 @@ export function makeComposite(subView: () => any, label: () => string, onTap: ()
     expect(tapped).toBe(1);
     dispose();
   });
+
+  it('evaporates Pythonic conversational When, For, Spacer, and word modifiers to zero-overhead runtime primitives', () => {
+    const source = `
+import { Column, Row, Text, Badge, Button, Spacer, When, For, view } from '@kanso/core';
+
+export function makePythonicView(m: any) {
+  return view(m, (s: any) =>
+    Column({ gap: 10 },
+      Row(
+        Text('订单结算').bold(),
+        Spacer(),
+        Button('清空').ghost().pill().click(s.clear)
+      ).between(),
+      When(
+        s.items.length > 0,
+        For(s.items, (item: any) =>
+          Row(
+            When(item.vip, Badge('天猫')),
+            Text(item.title),
+            Spacer(),
+            Text(\`¥\${item.origin}\`).muted().strike()
+          ).card().pad(10).middle()
+        ),
+        Text('暂无商品').muted()
+      )
+    )
+  )();
+}
+`;
+    const res = compileKanso(source, 'pythonic.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.warnings).toEqual([]);
+    // `When` and `For` evaporate into `_Match` and `_List` from `@kanso/core/runtime`!
+    expect(res.code).not.toContain('When(');
+    expect(res.code).not.toContain('For(');
+    expect(res.code).toContain('_Match(');
+    expect(res.code).toContain('_List(');
+    expect(res.css).toContain('._strike{text-decoration:line-through}');
+    expect(res.css).toContain('._ju_between{justify-content:space-between}');
+    expect(res.css).toContain('._v_ghost{');
+  });
 });

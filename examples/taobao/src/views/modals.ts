@@ -6,13 +6,14 @@ import {
   Column,
   Dialog,
   Divider,
+  For,
   Image,
   Label,
-  List,
-  Match,
   Portal,
   Row,
+  Spacer,
   Text,
+  When,
   view,
 } from '@kanso/core';
 import { TaobaoMallModel } from '../models/mall';
@@ -33,10 +34,10 @@ export const ProductSkuDialog = view(TaobaoMallModel, (m) =>
           Column(
             { gap: 4 },
             Row(
-              { gap: 6, align: 'center' },
+              { gap: 6 },
               p.isTmall ? Badge('天猫旗舰').bg('#ff0036').color('#ffffff') : Badge('淘宝好店'),
-              Text(p.shop).font(12).tone('muted')
-            ),
+              Text(p.shop).font(12).muted()
+            ).middle(),
             Text(p.title).font(14).bold().clamp(2),
             Row(
               { gap: 6, align: 'end' },
@@ -44,13 +45,12 @@ export const ProductSkuDialog = view(TaobaoMallModel, (m) =>
               Badge('每满300减40').bg('#fff1e6').color('#ff5000').font(11)
             )
           ).grow(),
-          Button('✕').variant('ghost').onPress(m.closeDetail)
+          Button('✕').ghost().click(m.closeDetail)
         ),
 
-        Text(p.subtitle).font(12).tone('muted'),
+        Text(p.subtitle).font(12).muted(),
         Divider(),
 
-        // SKU Options Picker
         Column(
           { gap: 8 },
           Text('选择款式 / 规格：').font(13).bold(),
@@ -58,12 +58,10 @@ export const ProductSkuDialog = view(TaobaoMallModel, (m) =>
             { gap: 6 },
             ...p.skus.map((sku, idx) =>
               Row(
-                { justify: 'between', align: 'center' },
                 Text(sku.label).font(13).bold(),
-                Text(sku.deltaPrice > 0 ? `+¥${sku.deltaPrice}` : '标准价')
-                  .font(12)
-                  .mono()
+                Text(sku.deltaPrice > 0 ? `+¥${sku.deltaPrice}` : '标准价').font(12).mono()
               )
+                .between()
                 .padX(12)
                 .padY(8)
                 .radius(8)
@@ -71,22 +69,20 @@ export const ProductSkuDialog = view(TaobaoMallModel, (m) =>
                 .border('1px solid var(--k-border)')
                 .bg(m.selectedSkuIdx === idx ? '#fff1e6' : 'var(--k-panel)')
                 .color(m.selectedSkuIdx === idx ? '#ff5000' : 'var(--k-text)')
-                .onPress(() => m.selectSku(idx))
+                .click(() => m.selectSku(idx))
             )
           )
         ),
 
-        // Quantity Stepper
         Row(
-          { justify: 'between', align: 'center' },
           Text('购买数量：').font(13).bold(),
           Row(
-            { gap: 8, align: 'center' },
-            Button('−').padX(10).padY(4).onPress(() => m.changeDetailQty(-1)),
+            { gap: 8 },
+            Button('−').padX(10).padY(4).click(() => m.changeDetailQty(-1)),
             Text(m.detailQty).font(15).bold().mono().tabular().padX(8),
-            Button('+').padX(10).padY(4).onPress(() => m.changeDetailQty(1))
-          )
-        ),
+            Button('+').padX(10).padY(4).click(() => m.changeDetailQty(1))
+          ).middle()
+        ).between(),
 
         Divider(),
 
@@ -95,22 +91,22 @@ export const ProductSkuDialog = view(TaobaoMallModel, (m) =>
           Button('加入购物车')
             .id('confirm-add-cart-btn')
             .grow()
-            .round('full')
+            .pill()
             .padY(10)
             .border('none')
             .bg('linear-gradient(90deg, #ffd000 0%, #ff9000 100%)')
             .color('#111827')
             .bold()
-            .onPress(() => m.quickAddToCart(p, m.selectedSkuIdx, m.detailQty)),
+            .click(() => m.quickAddToCart(p, m.selectedSkuIdx, m.detailQty)),
           Button('立即加购结算')
             .grow()
-            .round('full')
+            .pill()
             .padY(10)
             .border('none')
             .bg('linear-gradient(90deg, #ff5000 0%, #ff0036 100%)')
             .color('#ffffff')
             .bold()
-            .onPress(() => {
+            .click(() => {
               m.quickAddToCart(p, m.selectedSkuIdx, m.detailQty);
               m.openCart();
             })
@@ -129,16 +125,14 @@ export const ShoppingCartDialog = view(TaobaoMallModel, (m) =>
       Column(
         { gap: 12 },
         Row(
-          { justify: 'between', align: 'center' },
-          Row(
-            { gap: 8, align: 'center' },
-            Text('🛒 我的购物车').font(17).bold(),
-            Badge(`共 ${m.cartTotalQty} 件`).bg('#fff1e6').color('#ff5000')
-          ),
-          Button('✕').variant('ghost').onPress(m.closeCart)
-        ),
+          Text('🛒 我的购物车').font(17).bold(),
+          Badge(`共 ${m.cartTotalQty} 件`).bg('#fff1e6').color('#ff5000'),
+          Spacer(),
+          Button('✕').ghost().click(m.closeCart)
+        )
+          .gap(8)
+          .middle(),
 
-        // Live Cross-Store Tiered Discount Progress Banner
         Box(
           Text(
             m.crossStoreDiscount > 0
@@ -155,151 +149,139 @@ export const ShoppingCartDialog = view(TaobaoMallModel, (m) =>
           .bg('#fff1f2')
           .border('1px solid #fecdd3'),
 
-        // Cart Items List
-        Match(m.cartItems.length > 0, {
-          else: () =>
-            Column(
-              { align: 'center', gap: 10, pad: 32 },
-              Text('购物车还是空的，去逛逛心仪宝贝吧～').tone('muted').font(13),
-              Button('继续逛淘宝').variant('primary').onPress(m.closeCart)
-            ),
-          then: () =>
-            Column(
-              { gap: 10 },
-              Row(
-                { justify: 'between', align: 'center' },
-                Label().children(
-                  Checkbox()
-                    .checked(m.allCartChecked)
-                    .onChange(() => m.toggleAllCart()),
-                  Text('全选宝贝').font(13).bold()
-                ),
-                Text(`已选 ${m.checkedCartItems.length} 款`).font(12).tone('muted')
+        When(
+          m.cartItems.length > 0,
+          Column(
+            { gap: 10 },
+            Row(
+              Label().children(
+                Checkbox().checked(m.allCartChecked).onChange(m.toggleAllCart),
+                Text('全选宝贝').font(13).bold()
               ),
+              Text(`已选 ${m.checkedCartItems.length} 款`).font(12).muted()
+            ).between(),
 
-              Column(
-                { gap: 8 },
-                List(
-                  m.cartItems,
-                  (item) => item.key,
-                  (item) =>
-                    Row(
-                      { gap: 10, align: 'center' },
-                      Checkbox()
-                        .checked(item.checked)
-                        .onChange(() => m.toggleCartItem(item.key)),
-                      Image(item.coverSvg).width(56).height(44).radius(6).shrink(0),
-                      Column(
-                        { gap: 2 },
-                        Text(item.title).font(12).bold().clamp(1),
-                        Badge(item.skuLabel).font(10),
-                        Text(`¥${item.unitPrice}`).font(14).bold().mono().color('#ff5000')
-                      ).grow(),
-                      Row(
-                        { gap: 4, align: 'center' },
-                        Button('−')
-                          .padX(8)
-                          .padY(2)
-                          .onPress(() => m.updateCartQty(item.key, -1)),
-                        Text(item.qty).font(13).bold().mono().padX(4),
-                        Button('+')
-                          .padX(8)
-                          .padY(2)
-                          .onPress(() => m.updateCartQty(item.key, 1)),
-                        Button('删')
-                          .variant('ghost')
-                          .color('#ef4444')
-                          .padX(6)
-                          .onPress(() => m.removeCartItem(item.key))
-                      ).shrink(0)
-                    )
-                      .surface('panel')
-                      .pad(10)
-                      .radius(10)
-                )
-              )
-                .maxHeight(250)
-                .scrollY(),
-
-              Divider(),
-
-              // Pricing Engine Summary
-              Column(
-                { gap: 4 },
+            Column(
+              { gap: 8 },
+              For(m.cartItems, 'key', (item) =>
                 Row(
-                  { justify: 'between' },
-                  Text('商品总额').font(12).tone('muted'),
-                  Text(`¥${m.rawSubtotal}`).font(12).mono()
-                ),
-                Row(
-                  { justify: 'between' },
-                  Text('跨店每满300减40').font(12).tone('muted'),
-                  Text(`-¥${m.crossStoreDiscount}`).font(12).mono().color('#ff0036')
-                ),
-                Row(
-                  { justify: 'between' },
-                  Text('88VIP 专享无门槛红包').font(12).tone('muted'),
-                  Text(
-                    m.couponDiscount > 0
-                      ? `-¥${m.couponDiscount}`
-                      : m.vipCouponClaimed
-                        ? '满¥50可用'
-                        : '首页右侧可免费领¥25'
-                  )
-                    .font(12)
-                    .mono()
-                    .color('#ff5000')
-                ),
-                Divider(),
-                Row(
-                  { justify: 'between', align: 'end' },
-                  Text(`共省 ¥${m.totalSaved}`).font(12).bold().color('#059669'),
+                  { gap: 10 },
+                  Checkbox()
+                    .checked(item.checked)
+                    .onChange(() => m.toggleCartItem(item.key)),
+                  Image(item.coverSvg).width(56).height(44).radius(6).shrink(0),
+                  Column(
+                    { gap: 2 },
+                    Text(item.title).font(12).bold().clamp(1),
+                    Badge(item.skuLabel).font(10),
+                    Text(`¥${item.unitPrice}`).font(14).bold().mono().color('#ff5000')
+                  ).grow(),
                   Row(
-                    { gap: 4, align: 'end' },
-                    Text('实付款：').font(13).bold(),
-                    Text(`¥${m.finalPayable}`).font(22).bold().mono().color('#ff5000')
+                    { gap: 4 },
+                    Button('−')
+                      .padX(8)
+                      .padY(2)
+                      .click(() => m.updateCartQty(item.key, -1)),
+                    Text(item.qty).font(13).bold().mono().padX(4),
+                    Button('+')
+                      .padX(8)
+                      .padY(2)
+                      .click(() => m.updateCartQty(item.key, 1)),
+                    Button('删')
+                      .ghost()
+                      .color('#ef4444')
+                      .padX(6)
+                      .click(() => m.removeCartItem(item.key))
                   )
+                    .middle()
+                    .shrink(0)
+                )
+                  .middle()
+                  .panel()
+                  .pad(10)
+                  .radius(10)
+              )
+            )
+              .maxHeight(250)
+              .scrollY(),
+
+            Divider(),
+
+            Column(
+              { gap: 4 },
+              Row(Text('商品总额').font(12).muted(), Text(`¥${m.rawSubtotal}`).font(12).mono()).between(),
+              Row(
+                Text('跨店每满300减40').font(12).muted(),
+                Text(`-¥${m.crossStoreDiscount}`).font(12).mono().color('#ff0036')
+              ).between(),
+              Row(
+                Text('88VIP 专享无门槛红包').font(12).muted(),
+                Text(
+                  m.couponDiscount > 0
+                    ? `-¥${m.couponDiscount}`
+                    : m.vipCouponClaimed
+                      ? '满¥50可用'
+                      : '首页右侧可免费领¥25'
+                )
+                  .font(12)
+                  .mono()
+                  .color('#ff5000')
+              ).between(),
+              Divider(),
+              Row(
+                { justify: 'between', align: 'end' },
+                Text(`共省 ¥${m.totalSaved}`).font(12).bold().success(),
+                Row(
+                  { gap: 4, align: 'end' },
+                  Text('实付款：').font(13).bold(),
+                  Text(`¥${m.finalPayable}`).font(22).bold().mono().color('#ff5000')
                 )
               )
-                .surface('panel')
-                .pad(12)
-                .radius(10),
+            )
+              .panel()
+              .pad(12)
+              .radius(10),
 
-              Button(`立即结算 (${m.checkedCartItems.length})`)
-                .id('submit-checkout-btn')
-                .round('full')
-                .padY(11)
-                .border('none')
-                .bg('linear-gradient(90deg, #ff5000 0%, #ff0036 100%)')
-                .color('#ffffff')
-                .font(15)
-                .bold()
-                .disabled(m.checkedCartItems.length === 0)
-                .onPress(m.checkoutOrder)
-            ),
-        })
+            Button(`立即结算 (${m.checkedCartItems.length})`)
+              .id('submit-checkout-btn')
+              .pill()
+              .padY(11)
+              .border('none')
+              .bg('linear-gradient(90deg, #ff5000 0%, #ff0036 100%)')
+              .color('#ffffff')
+              .font(15)
+              .bold()
+              .disabled(m.checkedCartItems.length === 0)
+              .click(m.checkoutOrder)
+          ),
+          Column(
+            { align: 'center', gap: 10, pad: 32 },
+            Text('购物车还是空的，去逛逛心仪宝贝吧～').muted().font(13),
+            Button('继续逛淘宝').primary().click(m.closeCart)
+          )
+        )
       ),
   })
 );
 
 export const FloatingToastPortal = view(TaobaoMallModel, (m) =>
-  Match(Boolean(m.toastMessage), {
-    then: () =>
-      Portal('body', () =>
-        Box(Text(`✨ ${m.toastMessage}`).font(13).bold())
-          .padX(18)
-          .padY(10)
-          .round('full')
-          .bg('#111827')
-          .color('#ffffff')
-          .shadow('0 10px 30px rgba(0,0,0,0.3)')
-          .css({
-            position: 'fixed',
-            top: 58,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 9999,
-          })
-      ),
-  })
+  When(
+    m.toastMessage,
+    Portal('body', () =>
+      Box(Text(`✨ ${m.toastMessage}`).font(13).bold())
+        .padX(18)
+        .padY(10)
+        .pill()
+        .bg('#111827')
+        .color('#ffffff')
+        .shadow('0 10px 30px rgba(0,0,0,0.3)')
+        .css({
+          position: 'fixed',
+          top: 58,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 9999,
+        })
+    )
+  )
 );

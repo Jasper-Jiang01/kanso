@@ -1,4 +1,6 @@
 import {
+  List,
+  Match,
   RENDER_SYMBOL,
   _attr,
   _getH,
@@ -7,6 +9,7 @@ import {
   _setH,
   _style,
   _text,
+  type ReactiveItem,
   type Renderable,
   type RenderableObject,
 } from './dom.js';
@@ -296,6 +299,52 @@ export class ViewBuilder implements RenderableObject {
   tabular(): this {
     this._mods.push({ kind: 'tabular', val: true });
     return this;
+  }
+
+  // Conversational ("说话式") Pythonic shorthand modifiers
+  between(): this {
+    return this.align('center').justify('between');
+  }
+  middle(): this {
+    return this.align('center');
+  }
+  card(): this {
+    return this.surface('card');
+  }
+  panel(): this {
+    return this.surface('panel');
+  }
+  pill(): this {
+    return this.round('full');
+  }
+  muted(): this {
+    return this.tone('muted');
+  }
+  success(): this {
+    return this.tone('success');
+  }
+  primary(): this {
+    return this._tag === 'button' ? this.variant('primary') : this.tone('primary');
+  }
+  secondary(): this {
+    return this.variant('secondary');
+  }
+  ghost(): this {
+    return this.variant('ghost');
+  }
+  danger(): this {
+    return this._tag === 'button' ? this.variant('danger') : this.tone('danger');
+  }
+  strike(): this {
+    this._mods.push({ kind: 'textDeco', val: 'line-through' });
+    return this;
+  }
+  underline(): this {
+    this._mods.push({ kind: 'textDeco', val: 'underline' });
+    return this;
+  }
+  click(fn: (e: MouseEvent) => void): this {
+    return this.onPress(fn);
   }
   placeholder(v: string): this {
     this._mods.push({ kind: 'placeholder', val: v });
@@ -589,6 +638,9 @@ export class ViewBuilder implements RenderableObject {
         case 'tabular':
           el.style.fontVariantNumeric = 'tabular-nums';
           break;
+        case 'textDeco':
+          el.style.textDecoration = v as string;
+          break;
         case 'placeholder':
           el.setAttribute('placeholder', v as string);
           break;
@@ -759,3 +811,70 @@ export const Form: ContainerFactory = createContainerFactory('form', 'k-col');
 export const Image = (src: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('img', 'k-img', {}, undefined, src);
 export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');
+export const Spacer = (): ViewBuilder => new ViewBuilder('div', 'k-box').grow();
+
+/**
+ * Conversational ("说话式") conditional rendering:
+ * `When(item.isTmall, Badge('天猫'))` or `When(m.items.length > 0, ListBody, EmptyBody)`
+ */
+export function When(
+  cond: unknown,
+  thenView: Renderable | (() => Renderable),
+  elseView?: Renderable | (() => Renderable)
+): RenderableObject {
+  return Match(
+    () => Boolean(typeof cond === 'function' ? (cond as () => unknown)() : cond),
+    {
+      then: typeof thenView === 'function' ? (thenView as () => Renderable) : () => thenView,
+      else:
+        elseView === undefined
+          ? undefined
+          : typeof elseView === 'function'
+            ? (elseView as () => Renderable)
+            : () => elseView,
+    }
+  );
+}
+
+/**
+ * Conversational ("说话式") keyed list loop:
+ * `For(m.items, (item) => Row(Text(item.title)))` (auto-keys by `id` or `key`)
+ * or `For(m.items, 'key', (item) => ...)`
+ */
+export function For<T>(
+  items: T[] | (() => T[]),
+  renderItem: (item: ReactiveItem<T>, index: () => number) => Renderable
+): RenderableObject;
+export function For<T>(
+  items: T[] | (() => T[]),
+  by: keyof T | ((item: T, index: number) => string | number),
+  renderItem: (item: ReactiveItem<T>, index: () => number) => Renderable
+): RenderableObject;
+export function For<T>(
+  items: T[] | (() => T[]),
+  byOrRender:
+    | keyof T
+    | ((item: T, index: number) => string | number)
+    | ((item: ReactiveItem<T>, index: () => number) => Renderable),
+  maybeRender?: (item: ReactiveItem<T>, index: () => number) => Renderable
+): RenderableObject {
+  if (maybeRender) {
+    const keyFn =
+      typeof byOrRender === 'function'
+        ? (byOrRender as (item: T, index: number) => string | number)
+        : (it: T) => (it as Record<PropertyKey, string | number>)[byOrRender as PropertyKey];
+    return List(items, keyFn, maybeRender);
+  }
+  return List(
+    items,
+    (it: T, i: number) => {
+      if (it && typeof it === 'object') {
+        const rec = it as Record<string, unknown>;
+        if ('id' in rec && (typeof rec.id === 'string' || typeof rec.id === 'number')) return rec.id;
+        if ('key' in rec && (typeof rec.key === 'string' || typeof rec.key === 'number')) return rec.key;
+      }
+      return typeof it === 'string' || typeof it === 'number' ? it : i;
+    },
+    byOrRender as (item: ReactiveItem<T>, index: () => number) => Renderable
+  );
+}

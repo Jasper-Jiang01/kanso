@@ -27,7 +27,7 @@ type DerivedGetters<D extends Record<string, () => unknown>> = {
 
 type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
-export type ModelBlueprint<S extends Record<string, unknown>> = Prettify<S> & {
+export type ModelBlueprint<S extends object> = Prettify<S> & {
   derived<D extends Record<string, () => unknown>>(
     def: (state: S) => D
   ): ModelBlueprint<S & DerivedGetters<D>>;
@@ -39,7 +39,7 @@ export type ModelBlueprint<S extends Record<string, unknown>> = Prettify<S> & {
   actions<A extends Record<string, (...args: any[]) => any>>(
     def: (state: S) => A
   ): ModelBlueprint<S & A>;
-  create(overrides?: Partial<Record<string, unknown>>): Prettify<S> & { dispose(): void };
+  create(overrides?: Partial<S>): Prettify<S> & { dispose(): void };
   dispose(): void;
 };
 
@@ -97,21 +97,52 @@ function createResource<Src, Data>(
   };
 }
 
-function build<S extends Record<string, unknown>>(
+function build<S extends object>(
   init: Record<string, unknown>,
   steps: Step[]
 ): ModelBlueprint<S> {
+  const descriptors = Object.getOwnPropertyDescriptors(init);
+  const keys = Object.keys(descriptors);
+
   const make = (overrides?: Record<string, unknown>) => {
     const parent = getOwner();
     const owner = parent ? createChildOwner(parent) : createRoot(() => getOwner()!);
     const inst: Record<string, unknown> = {};
-    for (const k of Object.keys(init)) {
-      const sig = createSignal(overrides && k in overrides ? overrides[k] : init[k]);
-      def(inst, k, { enumerable: true, get: sig, set: sig.set });
+
+    // 1. Plain data fields -> fine-grained Signals
+    for (const k of keys) {
+      const d = descriptors[k];
+      if (!d.get && typeof d.value !== 'function') {
+        const sig = createSignal(overrides && k in overrides ? overrides[k] : d.value);
+        def(inst, k, { enumerable: true, get: sig, set: sig.set });
+      }
     }
+
     runWithOwner(owner, () => {
+      // 2. Native `get prop()` getters -> lazy cached Push-Pull Derived signals (order-independent!)
+      for (const k of keys) {
+        const getter = descriptors[k].get;
+        if (typeof getter === 'function') {
+          def(inst, k, { enumerable: true, get: createDerived(() => getter.call(inst)) });
+        }
+      }
+
+      // 3. Native object methods -> auto-bound & batched Actions
+      for (const k of keys) {
+        const d = descriptors[k];
+        if (!d.get && typeof d.value === 'function') {
+          const fn = d.value as (...a: unknown[]) => unknown;
+          def(inst, k, {
+            enumerable: true,
+            value: (...args: unknown[]) => batch(() => fn.apply(inst, args)),
+          });
+        }
+      }
+
+      // 4. Optional chained `.derived()`, `.resource()`, `.actions()` steps
       for (const step of steps) step(inst, owner);
     });
+
     def(inst, 'dispose', { value: () => disposeOwner(owner) });
     return inst;
   };
@@ -152,5 +183,5 @@ function build<S extends Record<string, unknown>>(
   return inst as ModelBlueprint<S>;
 }
 
-export const model = <S extends Record<string, unknown>>(init: S): ModelBlueprint<S> =>
-  build<S>(init, []);
+export const model = <S extends object>(init: S): ModelBlueprint<S> =>
+  build<S>(init as Record<string, unknown>, []);

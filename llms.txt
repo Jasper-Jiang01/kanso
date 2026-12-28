@@ -18,26 +18,31 @@
 
 ## 2. Core API Reference (`@kanso/core`)
 
-### State Graph (`model`)
+### State Graph (`model` — Pythonic Flat Object Style)
 ```ts
 import { model } from '@kanso/core';
 
 export const OrderModel = model({
   qty: 1,
   itemId: 'sku-1',
-})
-  .derived((s) => ({
-    subtotal: () => s.qty * 120,
-  }))
-  .resource('item', (s) => s.itemId, async (id, { signal }) => {
-    const r = await fetch(`/api/items/${id}`, { signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json() as Promise<{ name: string; stock: number }>;
-  })
-  .actions((s) => ({
-    inc: () => { s.qty++; },
-    setItem: (id: string) => { s.itemId = id; },
-  }));
+
+  // Native `get` -> lazy cached Push-Pull Derived signal (can read other getters freely!)
+  get subtotal() {
+    return this.qty * 120;
+  },
+
+  // Native methods -> auto-bound `this` & auto-batched Signal mutations
+  inc() {
+    this.qty++;
+  },
+  setItem(id: string) {
+    this.itemId = id;
+  },
+}).resource('item', (s) => s.itemId, async (id, { signal }) => {
+  const r = await fetch(`/api/items/${id}`, { signal });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json() as Promise<{ name: string; stock: number }>;
+});
 ```
 
 ### Spatial & Form Primitives
@@ -55,16 +60,20 @@ export const OrderModel = model({
   - Events: `.onPress((e) => ...)`, `.onInput((value, e) => ...)` (CJK IME-safe), `.onChange((value, checked, e) => ...)`, `.onSubmit((formData, e) => ...)` (auto `preventDefault`), `.onKeyDown((e) => ...)`
   - Composition: variadic container arguments `Row({ gap: 8 }, child1, child2)` or `.children(...nodes)`
 
-### Control Flow, Overlays & Interop
-- `Match(m.item, { loading: () => ..., error: (err) => ..., ready: (data) => ... })`
-- `Match(m.qty > 5, { then: () => ..., else: () => ... })`
-- `List(m.rows, (row) => row.id, (row, idx) => Row({ gap: 6 }, Text(row.name)))` (`row` is `ReactiveItem<T>`: supports direct `row.name` property reads AND `row()` Signal calls!)
-- `VirtualList({ items: m.hugeRows, itemHeight: 34, height: 300, renderItem: (row, idx) => Text(row.name) })` (100k+ rows O(visible) pool)
-- `Catch(() => RiskyView(), (err, reset) => Button('Retry').onPress(reset))`
-- `Dialog({ open: m.open, onClose: m.close, title: '...', content: () => ... })`
-- `Popover({ label: 'More', content: () => ... })`
-- `defineElement('my-widget', MyView)` (Exports standard Web Component)
-- `getTheme()`, `setTheme('light'|'dark')`, `toggleTheme()`, `defineTheme({ dark, light })`
+### Conversational ("说话式") Control Flow, Shorthands & Overlays
+- **Conversational Shorthands (Preferred)**:
+  - `When(m.qty > 5, Badge('Bulk Discount'), Text('Add more'))` (evaporates to `Match` at compile time)
+  - `For(m.rows, (row) => Row(Text(row.name), Spacer(), Text(row.price)).between())` (auto-keys by `id` or `key`; or `For(m.rows, 'slug', row => ...)` — evaporates to `List` at compile time)
+  - `Spacer()` (flexible space filler inside `Row` / `Column`)
+  - Conversational modifiers: `.between()`, `.middle()`, `.card()`, `.panel()`, `.pill()`, `.muted()`, `.primary()`, `.secondary()`, `.ghost()`, `.danger()`, `.success()`, `.strike()`, `.underline()`, `.click(fn)`
+- **Async Resource & Advanced Control Flow**:
+  - `Match(m.item, { loading: () => ..., error: (err) => ..., ready: (data) => ... })`
+  - `VirtualList({ items: m.hugeRows, itemHeight: 34, height: 300, renderItem: (row) => Text(row.name) })` (100k+ rows O(visible) pool)
+  - `Catch(() => RiskyView(), (err, reset) => Button('Retry').click(reset))`
+  - `Dialog({ open: m.open, onClose: m.close, title: '...', content: () => ... })`
+  - `Popover({ label: 'More', content: () => ... })`
+  - `defineElement('my-widget', MyView)` (Exports standard Web Component)
+  - `getTheme()`, `setTheme('light'|'dark')`, `toggleTheme()`, `defineTheme({ dark, light })`
 
 ## 3. Router (`@kanso/router`) & SSR (`@kanso/ssr`)
 

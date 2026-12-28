@@ -61,6 +61,7 @@ const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
   Checkbox: { tag: 'input', baseClass: '_checkbox', defaultType: 'checkbox', void: true },
   Image: { tag: 'img', baseClass: '_img', void: true, hasSrcArg: true },
   Divider: { tag: 'hr', baseClass: '_hr', void: true },
+  Spacer: { tag: 'div', baseClass: '_grow' },
 };
 
 const VOID_TAGS = new Set(['input', 'img', 'hr', 'br']);
@@ -479,7 +480,7 @@ function lowerElement(
     }
 
     // Event handlers
-    if (step.name === 'onPress' && a0) {
+    if ((step.name === 'onPress' || step.name === 'click') && a0) {
       ctx.helperImports.add('_on');
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
@@ -803,6 +804,46 @@ function lowerElement(
       case 'tabular':
         classes.add(ctx.sheet.addStatic('_tnum'));
         break;
+      case 'between':
+        classes.add(ctx.sheet.addStatic('_al_center'));
+        classes.add(ctx.sheet.addStatic('_ju_between'));
+        break;
+      case 'middle':
+        classes.add(ctx.sheet.addStatic('_al_center'));
+        break;
+      case 'card':
+        classes.add(ctx.sheet.addStatic('_s_card'));
+        break;
+      case 'panel':
+        classes.add(ctx.sheet.addStatic('_s_panel'));
+        break;
+      case 'pill':
+        classes.add(ctx.sheet.addStatic('_rf'));
+        break;
+      case 'muted':
+        classes.add(ctx.sheet.addStatic('_t_muted'));
+        break;
+      case 'success':
+        classes.add(ctx.sheet.addStatic('_t_success'));
+        break;
+      case 'primary':
+        classes.add(ctx.sheet.addStatic(tag === 'button' ? '_v_primary' : '_t_primary'));
+        break;
+      case 'secondary':
+        classes.add(ctx.sheet.addStatic('_v_secondary'));
+        break;
+      case 'ghost':
+        classes.add(ctx.sheet.addStatic('_v_ghost'));
+        break;
+      case 'danger':
+        classes.add(ctx.sheet.addStatic(tag === 'button' ? '_v_danger' : '_t_danger'));
+        break;
+      case 'strike':
+        classes.add(ctx.sheet.addStatic('_strike'));
+        break;
+      case 'underline':
+        classes.add(ctx.sheet.addStatic('_uline'));
+        break;
       case 'placeholder':
         if (!lit.ok) return null;
         attrs.set('placeholder', String(lit.value));
@@ -907,6 +948,8 @@ export function compileKanso(
   const listAliases = new Set<string>();
   const vlistAliases = new Set<string>();
   const dialogAliases = new Set<string>();
+  const whenAliases = new Set<string>();
+  const forAliases = new Set<string>();
   let insertAfterImportsPos = 0;
 
   for (const stmt of (parsed.program as AstNode).body) {
@@ -924,6 +967,8 @@ export function compileKanso(
               if (importedName === 'List') listAliases.add(localName);
               if (importedName === 'VirtualList') vlistAliases.add(localName);
               if (importedName === 'Dialog') dialogAliases.add(localName);
+              if (importedName === 'When') whenAliases.add(localName);
+              if (importedName === 'For') forAliases.add(localName);
             }
           }
         }
@@ -931,7 +976,7 @@ export function compileKanso(
     }
   }
 
-  if (primAliases.size === 0) {
+  if (primAliases.size === 0 && whenAliases.size === 0 && forAliases.size === 0) {
     return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
   }
 
@@ -1054,6 +1099,57 @@ export function compileKanso(
       if (wrapped) return true;
     }
 
+    // Conversational `When(cond, thenView, elseView?)` -> evaporates directly into runtime `_Match`!
+    if (whenAliases.has(name) && args.length >= 2) {
+      helperImports.add('Match as _Match');
+      const condArg = args[0];
+      const thenArg = args[1];
+      const elseArg = args[2];
+      const condRaw = code.slice(condArg.start, condArg.end);
+      const condGetter = isFnExpr(condArg)
+        ? `() => Boolean((${condRaw})())`
+        : `() => Boolean(${condRaw})`;
+      const loweredThen = rewriteNestedExpr(thenArg);
+      const thenFn = isFnExpr(thenArg) ? loweredThen : `() => (${loweredThen})`;
+      let branchesSrc = `{ then: ${thenFn}`;
+      if (elseArg) {
+        const loweredElse = rewriteNestedExpr(elseArg);
+        const elseFn = isFnExpr(elseArg) ? loweredElse : `() => (${loweredElse})`;
+        branchesSrc += `, else: ${elseFn}`;
+      }
+      branchesSrc += ' }';
+      writer.overwrite(n.start - baseOffset, n.end - baseOffset, `_Match(${condGetter}, ${branchesSrc})`);
+      return true;
+    }
+
+    // Conversational `For(items, render)` or `For(items, 'key' | keyFn, render)` -> evaporates into runtime `_List`!
+    if (forAliases.has(name) && args.length >= 2) {
+      helperImports.add('List as _List');
+      const itemsArg = args[0];
+      const itemsSrc = isFnExpr(itemsArg)
+        ? code.slice(itemsArg.start, itemsArg.end)
+        : `() => (${code.slice(itemsArg.start, itemsArg.end)})`;
+      let keyFnSrc: string;
+      let renderSrc: string;
+      if (args.length >= 3) {
+        const byArg = args[1];
+        const byLit = getStaticLiteral(byArg);
+        keyFnSrc = byLit.ok
+          ? `(_it) => _it[${JSON.stringify(byLit.value)}]`
+          : rewriteNestedExpr(byArg);
+        renderSrc = rewriteNestedExpr(args[2]);
+      } else {
+        keyFnSrc = `(_it, _i) => (_it && typeof _it === "object" ? ("id" in _it ? _it.id : "key" in _it ? _it.key : _i) : (_it ?? _i))`;
+        renderSrc = rewriteNestedExpr(args[1]);
+      }
+      writer.overwrite(
+        n.start - baseOffset,
+        n.end - baseOffset,
+        `_List(${itemsSrc}, ${keyFnSrc}, ${renderSrc})`
+      );
+      return true;
+    }
+
     return false;
   };
 
@@ -1149,7 +1245,7 @@ export function compileKanso(
 
   visitTop(parsed.program as AstNode);
 
-  if (templates.length === 0) {
+  if (templates.length === 0 && helperImports.size === 0) {
     return { code, map: null, css: '', rules: [], stats: emptyStats, warnings, transformed: false };
   }
 

@@ -29,9 +29,9 @@ export interface ModelHarness<M> {
  * DOM-free State-Graph test harness for isolated Kanso `model` blueprints.
  * Creates a fresh `.create(overrides)` instance so unit tests never leak state.
  */
-export function testModel<S extends Record<string, unknown>>(
+export function testModel<S extends object>(
   blueprint: ModelBlueprint<S>,
-  overrides?: Partial<Record<string, unknown>>
+  overrides?: Partial<S>
 ): ModelHarness<S & { dispose(): void }> {
   const inst = blueprint.create(overrides);
   const stoppers: Array<() => void> = [];

@@ -18,6 +18,9 @@ import {
   VirtualList,
   Portal,
   Row,
+  Spacer,
+  When,
+  For,
   createToken,
   provide,
   inject,
@@ -539,6 +542,55 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     flushSync();
     expect(itemRenders).toBe(2);
     expect(itemsText()).toEqual(['机械键盘:¥259', '意式咖啡机:¥899']);
+    dispose();
+  });
+
+  it('supports Pythonic conversational primitives When, For, Spacer, and shorthand modifiers', () => {
+    const show = createSignal(true);
+    const items = createSignal([
+      { id: 1, name: '键盘', origin: 699 },
+      { id: 2, name: '耳机', origin: 1299 },
+    ]);
+    let tapped = 0;
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Column(
+          Row(
+            Text('购物车').bold(),
+            Spacer(),
+            Button('清空').ghost().pill().click(() => tapped++)
+          ).between(),
+          When(
+            show,
+            () =>
+              For(items, (it) =>
+                Row(
+                  Text(() => it.name),
+                  Text(() => `¥${it.origin}`).muted().strike()
+                ).card()
+              ),
+            () => Text('空空如也').muted()
+          )
+        ),
+      root
+    );
+
+    expect(root.textContent).toContain('键盘¥699');
+    expect(root.textContent).toContain('耳机¥1299');
+    const strikeNodes = Array.from(root.querySelectorAll('p')).filter((p) =>
+      p.textContent?.startsWith('¥')
+    );
+    expect((strikeNodes[0] as HTMLElement).style.textDecoration).toBe('line-through');
+
+    root.querySelector('button')?.click();
+    expect(tapped).toBe(1);
+
+    show.set(false);
+    flushSync();
+    expect(root.textContent).toContain('空空如也');
+    expect(root.textContent).not.toContain('键盘');
     dispose();
   });
 });

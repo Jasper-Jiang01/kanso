@@ -146,6 +146,8 @@ const STATIC_RULES: Record<string, string> = {
   _ovh: 'overflow:hidden',
   _ptr: 'cursor:pointer;user-select:none',
   _tnum: 'font-variant-numeric:tabular-nums',
+  _strike: 'text-decoration:line-through',
+  _uline: 'text-decoration:underline',
 };
 
 export class AtomicCssSheet {

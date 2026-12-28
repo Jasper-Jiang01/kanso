@@ -30,6 +30,14 @@ description: Kanso（简素）前端架构项目背景、核心定位与反同�
    - **静态蒸发**：基于 Rust 原生 `oxc-parser` 在构建期将纯 TS 原语链折叠为浏览器原生 `<template>`（C++ 层 `cloneNode(true)`）与去重原子 CSS；仅对动态表达式生成精确路径（`_walk`）的 $O(1)$ 槽位绑定。
    - **Platform-First**：直接复用现代常青浏览器原生能力（原生 DOM 事件、`<dialog>`、Popover API、View Transitions API、Web Animations API、Custom Elements），绝不重造浏览器已有的轮子。
 
+4. **Python 式的“说话式”代码美学（Pythonic Conversational & Self-Explanatory Style）**
+   - **代码即人话，一眼读懂（Readability Counts）**：Kanso 的 API 设计与业务代码编写必须追求 **Python 式的“说话式”直觉表达**——扁平胜于嵌套（Flat is better than nested）、显式简洁胜于配置黑话、最小化符号与括号噪音。
+   - **模型平铺直叙**：优先使用单一对象字面量的原生属性、`get` 派生计算与方法（`model({ qty: 1, get total() { return this.qty * 99 }, add() { this.qty++ } })`），无需多层 `.derived().derived().actions()` 回调嵌套。
+   - **界面语义口语化**：
+     - 条件与循环直接说人话：`When(cond, View, Fallback?)`、`For(items, item => ...)`（免写 `(x) => x.id` 样板与 `item()` 空括号）；
+     - 空间与修饰词优先用自然语义词而非 CSS 字典黑话：`Row(Left, Spacer(), Right)` 或 `Row(Left, Right).between()`、`.middle()`、`.card()`、`.panel()`、`.pill()`、`.muted()`、`.primary()`、`.ghost()`、`.danger()`、`.success()`、`.strike()`、`.click(fn)`；
+     - 编译期替人兜底机械劳动：动态槽位免手写 `() =>` 包裹，所有口语化糖在构建期 100% 蒸发为零运行时开销。
+
 ---
 
 ## 3. 架构演进铁律（严禁抄袭 React 同质化设计）
