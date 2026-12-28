@@ -10,7 +10,7 @@
 ![Zero JSX](https://img.shields.io/badge/syntax-100%25%20Pure%20TypeScript-3b82f6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](./LICENSE)
 
-**English** · [简体中文](./README.zh-CN.md) · [Syntax Tutorial (中文)](./docs/SYNTAX_GUIDE.md) · [Live Playground](https://jasper-jiang01.github.io/kanso/) · [Architecture Whitepaper](./ARCHITECTURE.md) · [AI Spec (`llms.txt`)](./llms.txt)
+**English** · [简体中文](./README.zh-CN.md) · [Syntax Guide](./docs/SYNTAX_GUIDE.md) · [Live Playground](https://jasper-jiang01.github.io/kanso/) · [Architecture Whitepaper](./ARCHITECTURE.md) · [AI Spec (`llms.txt`)](./llms.txt)
 
 </div>
 

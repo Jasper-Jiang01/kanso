@@ -1,858 +1,726 @@
-# 跟 Kanso 老师学 Kanso：从零写出“像说话一样”的前端代码
+# Kanso 官方语法与开发指南
 
-> **Kanso 老师寄语**：
-> 同学你好！欢迎来到 Kanso（简素）公开课。
-> 如果你以前写过 React、Vue 或 Angular，你一定习惯了左手写 `<div>` 尖括号套娃，右手切过去写 `.css` 类名，中间还要时刻提防 `useEffect` 死循环、闭包过期和浅拷贝漏写。
->
-> 今天这堂课，老师请你**先把以前被框架折磨出来的“防御性肌肉记忆”彻底放下**。
-> 在 Kanso 里，**只有纯粹的 `.ts` 文件**——没有 JSX，没有 HTML 模板，没有 CSS 文件。我们的目标只有一个：**像写 Python 一样，把人脑里的想法用最直白、最像说话的代码写出来，剩下的脏活累活全交给 Rust 编译器去“蒸发”掉。**
+欢迎阅读 Kanso 官方文档。本指南按由浅入深的顺序系统介绍 Kanso 的核心语法、状态图模型、编译期优化机制与工程化API。完成本指南后，你将能够独立构建高性能、类型安全的纯 TypeScript 前端应用。
+
+> **本章导览**
+> - 如何通过空间原语（Spatial Primitives）声明与组合 UI 结构
+> - 如何使用修饰符链（Modifier Chains）与原子化编译机制编写零运行时样式
+> - 如何使用脱离视图树的 `model()` 管理状态、派生计算、表单校验与异步资源
+> - 条件分支（`When` / `Match`）与细粒度列表渲染（`For` / `VirtualList`）的更新机制
+> - 如何通过 `.use()` 指令桥、依赖注入与生命周期钩子连接外部 DOM 生态
 
 ---
 
 ## 目录
 
-- [开篇心法：三句口诀看懂 Kanso 全貌](#开篇心法三句口诀看懂-kanso-全貌)
-- [第一课：空间排版语法 —— 告别 `<div>` 套娃，用积木搭界面](#第一课空间排版语法--告别-div-套娃用积木搭界面)
-- [第二课：“说话式”样式语法 —— 不写 `.css` 文件，怎么调出高级感？](#第二课说话式样式语法--不写-css-文件怎么调出高级感)
-- [第三课：状态与业务逻辑（`model`）—— 像写 Python 对象一样清爽](#第三课状态与业务逻辑model--像写-python-对象一样清爽)
-- [第四课：视图绑定、条件与循环 —— 编译期“自动响应式”的魔法](#第四课视图绑定条件与循环--编译期自动响应式的魔法)
-- [第五课：表单输入、事件交互、校验与零踩坑拖拽](#第五课表单输入事件交互校验与零踩坑拖拽)
-- [第六课：组件拆分、私有局部状态与零 `<Provider>` 跨层传值](#第六课组件拆分私有局部状态与零-provider-跨层传值)
-- [第七课：开箱即用 —— `@kanso/ui` 官方组件库与 `.use()` 万能生态桥](#第七课开箱即用--kansoui-官方组件库与-use-万能生态桥)
-- [第八课：多页路由、DevTools 源码拾取与无浏览器 `0ms` 单测](#第八课多页路由devtools-源码拾取与无浏览器-0ms-单测)
-- [课后小抄：React / Vue 老手转 Kanso 一表通 & 五大新手错题本](#课后小抄react--vue-老手转-kanso-一表通--五大新手错题本)
+1. [快速入门（Quick Start）](#1-快速入门quick-start)
+2. [描述 UI（Describing the UI）](#2-描述-uidescribing-the-ui)
+   - [2.1 空间布局原语与组合](#21-空间布局原语与组合)
+   - [2.2 样式系统与编译期原子化](#22-样式系统与编译期原子化)
+   - [2.3 条件渲染：`When` 与 `Match`](#23-条件渲染when-与-match)
+   - [2.4 列表渲染：`For` 与虚拟滚动](#24-列表渲染for-与虚拟滚动)
+   - [2.5 组件拆分与静态内联](#25-组件拆分与静态内联)
+3. [状态管理（Managing State）](#3-状态管理managing-state)
+   - [3.1 独立状态图 `model()`](#31-独立状态图-model)
+   - [3.2 深层响应式变更与局部实例 `.create()`](#32-深层响应式变更与局部实例-create)
+   - [3.3 声明式表单校验 `.validate()` 与持久化 `.persist()`](#33-声明式表单校验-validate-与持久化-persist)
+   - [3.4 异步资源与竞态取消 `.resource()`](#34-异步资源与竞态取消-resource)
+4. [添加交互（Adding Interactivity）](#4-添加交互adding-interactivity)
+   - [4.1 事件处理与委托机制](#41-事件处理与委托机制)
+   - [4.2 受控表单控件与 IME 输入保护](#42-受控表单控件与-ime-输入保护)
+   - [4.3 原生拖放交互](#43-原生拖放交互)
+5. [逃生舱与工程化扩展（Escape Hatches & Scaling Up）](#5-逃生舱与工程化扩展escape-hatches--scaling-up)
+   - [5.1 词法作用域依赖注入：`createToken` / `provide` / `inject`](#51-词法作用域依赖注入createtoken--provide--inject)
+   - [5.2 原生 DOM 指令桥 `.use()` 与节点引用 `.ref()`](#52-原生-dom-指令桥-use-与节点引用-ref)
+   - [5.3 副作用清理、退场协同与错误边界](#53-副作用清理退场协同与错误边界)
+   - [5.4 官方无头组件库、路由、SSR 与测试](#54-官方无头组件库路由ssr-与测试)
+6. [核心 API 速查表（API Reference Summary）](#6-核心-api-速查表api-reference-summary)
 
 ---
 
-## 开篇心法：三句口诀看懂 Kanso 全貌
+## 1. 快速入门（Quick Start）
 
-正式敲代码前，先记住老师给你的 **三句核心口诀**：
-
-1. **状态在外面（`model`）**：业务数据、计算属性和修改方法，全部独立写在界面外面。它不认识 DOM，随时可以在 Node 终端里 `0ms` 跑测试。
-2. **界面跑一次（`view`）**：Kanso 的界面函数**从头到尾只执行一次**！它不是“每次状态变了就重跑一遍函数生成虚拟 DOM”，而是“在启动时把信号精准焊接到真实的 DOM 格子上”。从此哪个数变了，浏览器只去改那一个格子（$O(1)$）。
-3. **布局像说话（主语 + 形容词/动词链）**：竖着排叫 `Column`，横着排叫 `Row`，满足条件叫 `When`，循环列表叫 `For`；想要卡片质感就点 `.card()`，想变胶囊圆角就点 `.pill()`，想点一下触发动作就点 `.click(...)`。
-
-```mermaid
-flowchart LR
-  subgraph Legacy["传统虚拟 DOM 框架（每次状态变更）"]
-    S1["状态改变"] --> R1["重跑整棵组件函数"] --> V1["生成新 VDOM 树并 Diff"] --> D1["更新真实 DOM"]
-  end
-
-  subgraph Kanso["Kanso 架构（界面函数全局只跑 1 次）"]
-    M["独立状态图 model()"] -->|"信号精准直连 O(1)"| DOM["真实持久 DOM 节点"]
-    V["view() 一次性挂载"] -.->|"构建期已由 Rust Oxc 蒸发为 &lt;template&gt;"| DOM
-  end
-```
-
-下面来看看最最小可运行的 Kanso 程序长什么样（全程只有一个 `main.ts`）：
+Kanso 应用完全使用标准 TypeScript（`.ts`）编写，不依赖 JSX、HTML 模板或独立的 `.css` 文件。每个应用由两部分组成：**状态图（`model`）** 与 **视图投影（`view`）**。
 
 ```ts
 import { Badge, Button, Column, Row, Spacer, Text, model, mount, view } from '@kanso/core';
 
-// 1. 定义状态与逻辑
-const Counter = model({
+// 1. 定义独立于 DOM 的状态图
+export const CounterModel = model({
   count: 0,
-  get doubled() {
+  get doubled(): number {
     return this.count * 2;
   },
-  add() {
-    this.count++;
+  increment() {
+    this.count += 1;
   },
 });
 
-// 2. 定义界面投影（全局只执行一次！）
-const App = view(Counter, (m) =>
+// 2. 声明视图投影（该函数在挂载时仅执行一次）
+export const CounterApp = view(CounterModel, (m) =>
   Column(
     { gap: 12, pad: 20 },
     Row(
-      Text('我的第一个 Kanso 应用').heading(2),
+      Text('计数器示例').heading(2),
       Spacer(),
-      Badge(`双倍值：${m.doubled}`).pill().primary()
+      Badge(`双倍值: ${m.doubled}`).pill().primary()
     ).middle(),
-    Text(`当前计数：${m.count}`).font(18).bold(),
-    Button('点我 +1').primary().click(m.add)
-  ).card().maxWidth(400).center()
+    Text(`当前数值: ${m.count}`).font(16).bold(),
+    Button('增加').primary().click(m.increment)
+  )
+    .card()
+    .maxWidth(420)
+    .center()
 );
 
-// 3. 挂载上屏
-mount(App, document.getElementById('app')!);
+// 3. 将视图挂载到宿主 DOM 容器
+mount(CounterApp, document.getElementById('app')!);
 ```
 
-是不是一眼就能顺着读下来？完全不需要猜任何特殊符号！接下来我们一课一课拆解。
+> [!NOTE]
+> **深入理解：单次执行（Run-Once）执行模型**
+> 与虚拟 DOM 框架不同，`view()` 传入的构建函数在组件生命周期内**仅执行一次**。在构建期，`@kanso/compiler`（基于 Rust `oxc-parser`）会将静态视图树编译为原生 `<template>` 克隆指令，并将 `m.count`、`m.doubled` 等动态表达式编译为精确指向对应 DOM 文本或属性节点的 $O(1)$ 信号订阅。状态更新时不会重新执行视图函数，也不会进行整树比对。
 
 ---
 
-## 第一课：空间排版语法 —— 告别 `<div>` 套娃，用积木搭界面
+## 2. 描述 UI（Describing the UI）
 
-以前写 HTML，不管干什么先敲十个 `<div>`，再去 CSS 里写 `display: flex; flex-direction: column; justify-content: space-between; align-items: center`。
-在 Kanso 里，**容器本身就表达了空间方向**。
+### 2.1 空间布局原语与组合
 
-### 1.1 五大空间容器 + 两个排版小助手
+Kanso 使用语义化的空间容器替代通用的 `<div>` 嵌套，直接在结构层表达弹性与网格排布意图。
 
-| 原语 | 大白话含义 | 对应底层行为 |
+#### 布局容器
+
+| 原语 | 布局语义 | 支持的 `LayoutOptions` 字段 |
 | :--- | :--- | :--- |
-| `Column(配置?, ...子元素)` | **竖着排**（从上到下） | `display: flex; flex-direction: column` |
-| `Row(配置?, ...子元素)` | **横着排**（从左到右） | `display: flex; flex-direction: row` |
-| `Grid({ cols: 3, gap: 16 }, ...子元素)` | **网格排**（几列等分或自定义列宽） | `display: grid; grid-template-columns: repeat(3, ...)` |
-| `Stack(...子元素)` | **叠着放**（像图层一样叠在同一格，做角标/遮罩超好用） | `display: grid` + 子元素同处 `1 / 1` 网格区 |
-| `Box(...子元素)` | **普通自由盒子** | 干净的块级容器 |
-| `Spacer()` | **弹性弹簧**（放在 `Row` 或 `Column` 中间，把两边顶开） | `flex-grow: 1` |
-| `Divider()` | **分割线** | 1px 主题色水平分割线 `<hr>` |
+| `Column(opts?, ...children)` | 纵向弹性容器（`flex-direction: column`） | `gap`, `pad`, `align`, `justify`, `wrap` |
+| `Row(opts?, ...children)` | 横向弹性容器（`flex-direction: row`） | `gap`, `pad`, `align`, `justify`, `wrap` |
+| `Grid(opts?, ...children)` | 二维网格容器（`display: grid`） | `cols`（列数或轨道模板字符串）, `gap`, `pad`, `align` |
+| `Stack(opts?, ...children)` | 层叠容器（子元素共享同一网格区域 `1 / 1`） | `pad`, `align`, `justify` |
+| `Box(opts?, ...children)` | 通用块级容器 | `pad` |
+| `Spacer()` | 自适应弹性占位节点（`flex-grow: 1`） | — |
+| `Divider()` | 水平分割线（`<hr>`） | — |
 
-### 1.2 传子元素的两种姿势
-
-**姿势 A（老师最推荐：Python 式直接平铺传参）**
-第一个参数如果是 `{ gap, pad, align, justify, wrap, cols }` 配置对象就作布局参数；如果不需要配置，**直接塞子元素**即可：
+容器原语支持**变长参数直接传入子节点**，也支持在修饰符链末尾调用 `.children(...nodes)`：
 
 ```ts
-// 带间距配置：竖排间距 12px，内边距 16px
-Column(
-  { gap: 12, pad: 16 },
-  // 不带配置直接塞子元素 + Spacer 把左右顶开！
+// 方式一：变长参数（推荐用于结构紧凑的布局）
+const HeaderBar = () =>
   Row(
-    Text('商品总价').bold(),
+    { pad: 16 },
+    Text('Workspace').heading(3),
     Spacer(),
-    Text('¥299.00').primary().bold()
-  ).middle(),
-  Divider(),
-  Button('立即结算').primary().fullWidth()
-).card()
+    Button('新建项目').primary()
+  ).middle();
+
+// 方式二：链式 .children()（适用于容器本身带有较多修饰符的场景）
+const CardSection = () =>
+  Column({ gap: 12 })
+    .card()
+    .pad(20)
+    .maxWidth(640)
+    .children(
+      Text('概览').heading(2),
+      Divider(),
+      Text('所有模块运行正常。').muted()
+    );
 ```
 
-**姿势 B（先写修饰链，最后 `.children(...)` 收尾）**
-当外层盒子的修饰词比较多、你想先把盒子外观描述完再塞子元素时，两种写法完全等价：
+#### 基础内容原语与语义标签转换
 
-```ts
-Column({ gap: 12 })
-  .card()
-  .pad(16)
-  .maxWidth(480)
-  .children(
-    Text('标题').heading(2),
-    Text('正文内容').muted()
-  )
-```
-
-### 1.3 常用空间对齐与尺寸口语词
-
-不用背冗长的 Flex 属性名，记住这几个最顺口的词：
-
-- `.between()`：**两端对齐 + 垂直居中**（做顶部导航栏、列表左右排布的王牌修饰词！）
-- `.middle()`：**交叉轴居中**（在 `Row` 上就是垂直居中，在 `Column` 上就是水平居中）
-- `.center()`：**水平块级居中**（等价于 `margin-left: auto; margin-right: auto`，常配合 `.maxWidth(1200)` 做页面主容器）
-- `.grow()`：占满剩余弹性空间（`flex: 1`）；`.shrink(0)`：禁止被挤压变形
-- `.width(240)` / `.height(48)` / `.size(36)`（宽高同时设为 `36px`，做头像/图标超方便）
-- `.fullWidth()` / `.fullHeight()`：宽高占满 `100%`
-- `.pad(16)` / `.padX(12)`（左右内边距）/ `.padY(8)`（上下内边距）/ `.gap(10)`
-- `.scrollY()` + `.maxHeight(320)`：超出高度自动出现纵向滚动条
-- `.sticky(0)`：吸顶固定（`position: sticky; top: 0`）
-
-### 1.4 基础内容原语与语义化标签 `.as()`
-
-- `Text('文本')`：默认渲染 `<p>`，加 `.heading(1 | 2 | 3)` 自动变成语义化 `<h1> / <h2> / <h3>`
-- `Badge('标签')`：内联胶囊/徽标 `<span>`
-- `Button('按钮文字')`：默认自带 `type="button"`（再也不会放在表单里不小心触发刷新页面了！）
-- `Image(图片地址).alt('说明').width(120).radius(8)`
-- `.as('nav' | 'header' | 'main' | 'section' | 'footer' | 'a' | 'canvas')`：任何容器或原语都可以用 `.as(...)` 切换底层真实 HTML 标签，兼顾 SEO 与无障碍语义。
+- **文本与标识**：`Text(content)`（默认渲染 `<p>`，调用 `.heading(1 | 2 | 3)` 时转换为 `<h1>`–`<h3>`）、`Badge(content)`（`<span>`）、`Label(content?)`（`<label>`）。
+- **媒体与操作**：`Image(src).alt(text)`（`<img>`）、`Button(label?)`（默认声明 `type="button"` 的 `<button>`）。
+- **HTML 语义标签指定**：任意 `ViewBuilder` 均可调用 `.as(tagName)` 更改底层渲染的真实 DOM 标签（例如 `.as('nav')`、`.as('main')`、`.as('section')`、`.as('canvas')`）。
 
 ---
 
-## 第二课：“说话式”样式语法 —— 不写 `.css` 文件，怎么调出高级感？
+### 2.2 样式系统与编译期原子化
 
-很多同学刚来会问：*“老师，没有 `.css` 文件，难道是在写内联 `style="..."` 吗？那伪类 `:hover`、媒体查询 `@media`、动画 `@keyframes` 怎么办？”*
+Kanso 采用三层样式表达机制。所有静态修饰符在构建期由 `@kanso/compiler` 提取为去重的原子 CSS 规则（生产构建默认启用 `_k0, _k1` 短哈希类名压缩），客户端运行时开销为零。
 
-**千万别误会！** Kanso **不是运行时内联样式**。你在 `.ts` 里链式点出来的静态样式，在 `vite build` 时会被 `@kanso/compiler` **全部提取成去重的原子 CSS 样式表**（生产环境还会自动压缩成 `_k0`、`_k1` 这样的极短哈希类名）！
-
-Kanso 的样式分为**三层渐进体系**：
-
-### 第 1 层（解决 85% 日常开发）：口语化视觉修饰词
+#### 第一层：尺寸、对齐与设计令牌修饰符
 
 ```ts
 Row(
-  Badge('限时特惠').pill().danger(),           // 胶囊圆角 + 危险红强调
-  Text('¥199').font(22).bold().mono().tabular(), // 22号粗体等宽数字（跳动不抖动）
-  Text('¥399').font(13).muted().strike()         // 弱化灰色 + 原价删除线
+  Badge('PRO').pill().primary(),
+  Text('¥299').font(20).bold().mono().tabular(),
+  Text('¥499').font(13).muted().strike()
 )
-  .card()                                        // 卡片表面（背景色 + 细边框 + 圆角）
-  .pad(16)
-  .shadow('0 8px 24px rgba(0,0,0,0.08)')
+  .between()   // 等价于 .align('center').justify('between')
+  .card()      // 应用 surface('card') 主题表面令牌
+  .padX(16)
+  .padY(12)
+  .radius(12)
 ```
 
-常用视觉形容词速记：
-- **表面层级**：`.card()`（标准卡片）、`.panel()`（内嵌面板）、`.surface('subtle' | 'elevated')`
-- **圆角与边框**：`.pill()`（全圆角胶囊 `9999px`）、`.radius(10)`、`.border()`（默认主题边框，也可传 `'1px dashed #6366f1'`）
-- **语义色彩**（在 `Text/Badge` 上改文字/徽标色调，在 `Button` 上自动切换按钮变体！）：
-  - `.primary()`（主品牌色）
-  - `.secondary()`（次要按钮）
-  - `.ghost()`（透明幽灵按钮）
-  - `.success()`（成功绿）
-  - `.danger()`（警示红）
-  - `.muted()`（次要说明灰）
-- **自定义颜色**：`.bg('#0f172a')`、`.color('#f8fafc')`、`.opacity(0.85)`
-- **文字排版**：`.font(14)`、`.bold()`、`.mono()`（代码/数字等宽字体）、`.tabular()`（表格对齐数字）、`.strike()`（删除线）、`.underline()`（下划线）、`.clamp(2)`（最多显示 2 行，超出自动 `...` 截断）、`.pointer()`（鼠标变小手）
+常用基础修饰符分类：
+- **空间与尺寸**：`.gap(n)`、`.pad(n)`、`.padX(n)`、`.padY(n)`、`.width(v)`、`.height(v)`、`.size(v)`（同时设置宽高）、`.maxWidth(v)`、`.maxHeight(v)`、`.fullWidth()`、`.fullHeight()`、`.grow()`、`.shrink(n)`、`.scrollY()`、`.overflowHidden()`、`.sticky(top?)`。
+- **对齐与定位**：`.align('start' | 'center' | 'end' | 'stretch')`、`.justify('start' | 'center' | 'end' | 'between')`、`.middle()`、`.between()`、`.center()`（水平 `margin: auto`）。
+- **视觉令牌**：`.surface('card' | 'panel' | 'subtle' | 'elevated')`（快捷别名 `.card()`、`.panel()`）、`.tone('default' | 'muted' | 'primary' | 'danger' | 'success')`、`.variant('primary' | 'secondary' | 'ghost' | 'danger')`、`.bg(color)`、`.color(color)`、`.border(value?)`、`.radius(n)`、`.pill()`、`.shadow(value)`、`.opacity(n)`。
+- **排版**：`.font(px)`、`.bold()`、`.mono()`、`.tabular()`（`font-variant-numeric: tabular-nums`）、`.strike()`、`.underline()`、`.clamp(lines)`（多行文本省略截断）。
 
-### 第 2 层（解决 10% 交互与多端适配）：伪类、暗黑主题、响应式、容器查询与关键帧
-
-全部在纯 TypeScript 里享有代码补全，编译期 100% 生成原生 CSS 规则：
+#### 第二层：交互伪类、暗黑主题、断点、容器查询与关键帧动画
 
 ```ts
-import { Column, Grid, Text, keyframes, toggleTheme } from '@kanso/core';
+import { Column, Grid, Text, keyframes } from '@kanso/core';
 
-// 1. 纯 TS 定义 @keyframes 动画（自动去重注入）
-const floatUp = keyframes('floatUp', {
-  from: { opacity: 0, translateY: 6 },
+// 声明去重的 @keyframes 规则并返回动画名称
+const fadeIn = keyframes('fadeIn', {
+  from: { opacity: 0, translateY: 4 },
   to: { opacity: 1, translateY: 0 },
 });
 
-// 2. 悬停伪类 + 暗黑模式专属配色 + 动画
-const FeatureCard = (title: string) =>
-  Column({ gap: 8, pad: 16 }, Text(title).bold())
-    .card()
-    .animate(`${floatUp} 240ms ease-out`)
-    .hover({ translateY: -2, borderColor: 'var(--k-primary)' })
-    .dark({ bg: '#0f172a', fg: '#e2e8f0', borderColor: '#334155' });
-
-// 3. 视口响应式断点（sm: 640px, md: 768px, lg: 1024px）
-const ResponsiveGrid = () =>
-  Grid({ cols: 1, gap: 12 }, FeatureCard('A'), FeatureCard('B'), FeatureCard('C'))
-    .md({ cols: 2, gap: 16 })
-    .lg({ cols: 3, gap: 20 });
-
-// 4. 组件级 CSS 容器查询（不管放在侧边栏还是主内容区，按父容器自身宽度自适应！）
-const AdaptiveWidget = () =>
+export const MetricGrid = () =>
   Column(
-    Grid({ cols: 1, gap: 8 }, Text('左栏'), Text('右栏'))
-      .cq(420, { cols: 2, gap: 16 }) // 当外层容器宽度 >= 420px 时自动变 2 列！
-  ).container();
+    Grid(
+      { cols: 1, gap: 12 },
+      Column({ gap: 6, pad: 16 }, Text('吞吐量').muted(), Text('12.4k/s').bold())
+        .card()
+        .animate(`${fadeIn} 200ms ease-out`)
+        .hover({ translateY: -2, borderColor: 'var(--k-primary)' })
+        .dark({ bg: '#0f172a', fg: '#f8fafc', borderColor: '#334155' })
+    )
+      .md({ cols: 2, gap: 16 })      // 视口媒体查询：@media (min-width: 768px)
+      .cq(480, { cols: 2, gap: 16 }) // 容器查询：@container (min-width: 480px)
+  ).container();                     // 将外层容器声明为 container-type: inline-size
 ```
 
-> **主题切换小贴士**：调用 `@kanso/core` 的 `toggleTheme()` 或 `setTheme('dark' | 'light')` 即可一键切换全局明暗主题；还可用 `defineTheme({ light: { primary: '#ff5000' }, dark: { ... } })` 定制品牌设计令牌。
+> **全局主题控制**：可通过 `@kanso/core` 导出的 `getTheme()`、`setTheme('light' | 'dark')`、`toggleTheme()` 切换主题状态（同步更新 `<html data-kanso-theme="...">`），或通过 `defineTheme({ light, dark })` 覆盖默认 CSS 变量令牌。
 
-### 第 3 层（解决最后 5% 特殊样式）：万能强类型逃生舱 `.css({...})`
+#### 第三层：全量类型安全 CSS 逃生舱 `.css()`
 
-遇到绝对定位、毛玻璃滤镜、复杂渐变或 CSS 自定义变量怎么办？直接点 `.css({...})`！
-- **写死的值**（如 `backdropFilter: 'blur(12px)'`）：编译期自动变成原子 CSS 类；
-- **读模型状态的值**（如 `top: m.offsetY`）：编译期自动变成 $O(1)$ 动态样式绑定！
+当布局需要特殊定位、滤镜或 CSS 自定义属性时，使用 `.css(styles)`。静态字面量属性会在编译期提取为原子 CSS 类；包含模型或信号的动态表达式会自动编译为细粒度 `_style()` 绑定：
 
 ```ts
-Box(Text('悬浮毛玻璃通知'))
-  .padX(16)
-  .padY(10)
-  .pill()
+Box(Text('浮动工具栏'))
+  .padX(14)
+  .padY(8)
+  .card()
   .css({
     position: 'fixed',
     right: 24,
-    bottom: m.toastOffset, // 动态信号值，自动精准更新 style.bottom！
-    backdropFilter: 'blur(12px)',
-    zIndex: 100,
-    '--accent-glow': 'rgba(99, 102, 241, 0.35)',
+    bottom: m.toolbarOffset, // 动态响应式绑定
+    backdropFilter: 'blur(10px)',
+    zIndex: 50,
+    '--toolbar-accent': '#6366f1',
   })
 ```
 
-> **Kanso 老师敲黑板**：
-> 像 `.pad(16)`、`.gap(12)`、`.width(200)` 这类空间修饰词是专门设计给**静态常量**做构建期蒸发的（如果你把 `m.dynamicWidth` 传给 `.width(...)`，编译器会贴心地给你发一条黄牌警告）。凡是需要跟着状态实时跳动的几何属性，统一放进 `.css({ width: m.dynamicWidth })`，既清晰又零歧义！
+> [!WARNING]
+> **常见误区：不要向静态布局修饰符传入动态状态**
+> `.pad()`、`.gap()`、`.width()` 等几何修饰符仅接收编译期静态常量，以保证零运行时 CSS 提取。如果向 `.pad(m.dynamicPad)` 传入动态模型属性，编译器会发出诊断警告。确需动态计算的几何样式，请统一写入 `.css({ padding: m.dynamicPad })`。
 
 ---
 
-## 第三课：状态与业务逻辑（`model`）—— 像写 Python 对象一样清爽
+### 2.3 条件渲染：`When` 与 `Match`
 
-在 Kanso 里，所有状态都用 `model({ ... })` 定义。你只需要记住对象的三种成员：
+Kanso 提供两个声明式条件控制原语。条件切换时，失活分支对应的内部信号订阅与 `onCleanup` 钩子会自动销毁。
 
-### 3.1 普通字段、原生 `get` 派生属性、普通方法
-
-```ts
-import { model } from '@kanso/core';
-
-export const CartStore = model({
-  // ① 普通字段 -> 自动变成响应式信号（包括深层嵌套的对象和数组！）
-  coupon: 20,
-  vip: true,
-  items: [
-    { id: 1, name: '机械键盘', price: 399, qty: 1, checked: true },
-    { id: 2, name: '人体工学椅', price: 1299, qty: 1, checked: true },
-  ],
-
-  // ② 原生 get 属性 -> 自动变成惰性缓存的计算信号（Derived Signal）
-  //    不怕顺序颠倒！payable 写在 checkedTotal 前面也能放心调 this.checkedTotal！
-  get payable(): number {
-    if (this.checkedTotal === 0) return 0;
-    const vipOff = this.vip ? 30 : 0;
-    return Math.max(0, this.checkedTotal - this.coupon - vipOff);
-  },
-
-  get checkedTotal(): number {
-    return this.items
-      .filter((it) => it.checked)
-      .reduce((sum, it) => sum + it.price * it.qty, 0);
-  },
-
-  // ③ 普通方法 -> 自动绑定 this + 自动合并批处理（batch）！
-  addItem(name: string, price: number) {
-    // 看好了！直接 .push()！不用写 this.items = [...this.items, newItem]！
-    this.items.push({ id: Date.now(), name, price, qty: 1, checked: true });
-  },
-
-  toggleItem(id: number) {
-    // 直接改深层属性！Kanso 的惰性深层代理会精准唤醒读过 checked 的那个 DOM 节点！
-    const target = this.items.find((it) => it.id === id);
-    if (target) target.checked = !target.checked;
-  },
-
-  changeQty(id: number, delta: number) {
-    const target = this.items.find((it) => it.id === id);
-    if (target) target.qty = Math.max(1, target.qty + delta);
-  },
-});
-```
-
-老师带你体会一下上面这段代码有多爽：
-1. **深层直接修改（Deep Direct Mutation）**：`this.items.push(...)`、`target.checked = !target.checked` 直接生效，再也不用写三层大括号展开拷贝；
-2. **`this` 永远不丢**：在界面里写 `Button('添加').click(() => m.addItem('鼠标', 199))` 或无参方法直接写 `Button('清空').click(m.clear)`，完全不用 `.bind(this)`；
-3. **惰性缓存计算**：如果没人读 `m.payable`，它一次都不会算；就算一秒钟读 100 次，只要勾选商品和价格没变，它直接返回上次缓存的结果。
-
-### 3.2 `model` 链式三大神器：持久化 `.persist`、校验 `.validate`、防竞态请求 `.resource`
-
-#### 神器 1：一行自动同步本地存储 `.persist()`
-```ts
-export const UserPrefs = model({
-  sidebarCollapsed: false,
-  recentKeywords: [] as string[],
-  tempSearchInput: '', // 临时输入不想存进 localStorage
-}).persist('my-app-prefs-v1', {
-  pick: ['sidebarCollapsed', 'recentKeywords'], // 可选：只持久化指定字段
-});
-```
-页面刷新自动恢复数据，状态一改自动落盘，SSR 服务端渲染时还会自动跳过防止报错。
-
-#### 神器 2：防竞态异步请求状态机 `.resource()`（彻底干掉 `useEffect` 拉接口！）
-做搜索框联想时，用户快速敲下 `k` -> `ka` -> `kanso`，如果第一次 `k` 的慢请求最后才回来，传统写法就会把最终结果覆盖错（竞态 Bug）。
-在 Kanso 里，`.resource()` 内置了 `AbortSignal`，参数一变**自动中断上一次没跑完的旧请求**：
+#### 布尔条件分支：`When(condition, thenView, elseView?)`
 
 ```ts
-export const DocSearch = model({
-  keyword: 'kanso',
-  setKeyword(v: string) {
-    this.keyword = v;
-  },
-}).resource(
-  'articles',               // 挂载到模型上的资源属性名：m.articles
-  (s) => s.keyword,         // 监听哪个信号变化（支持返回对象或元组）
-  async (kw, { signal }) => {
-    // 把内置的 signal 直接传给 fetch，旧请求自动取消！
-    const res = await fetch(`/api/articles?q=${encodeURIComponent(kw)}`, { signal });
-    if (!res.ok) throw new Error(`请求失败：${res.status}`);
-    return res.json() as Promise<Array<{ id: string; title: string }>>;
-  }
-);
-// 在任何地方还可以手动调用 DocSearch.articles.refetch() 刷新数据！
-```
+// 单分支渲染
+When(m.isAdmin, Badge('管理员').primary())
 
----
-
-## 第四课：视图绑定、条件与循环 —— 编译期“自动响应式”的魔法
-
-### 4.1 为什么 Kanso 不用满屏写 `() => m.count`？
-
-在 Vite 项目中（启用了 `@kanso/vite-plugin`），编译器看到你在动态槽位里读了模型参数 `m` 或列表项 `item`，**会自动在编译期帮你包上信号追踪函数**：
-
-```ts
-export const ProfileCard = view(UserStore, (m) =>
-  Column(
-    { gap: 8, pad: 16 },
-    // 下面这些直接按自然说话写，编译器全部自动转为 O(1) 响应式绑定！
-    Text(`你好，${m.nickname}！`).heading(2),
-    Badge(m.online ? '在线' : '离线').tone(m.online ? 'success' : 'muted'),
-    Button('保存资料').primary().disabled(m.isSaving).click(m.save)
-  ).card()
-);
-```
-
-> **老师补充说明**：如果你在不走编译器的纯运行时脚本里手写 Kanso，也可以显式写成 `Text(() => \`你好，${m.nickname}！\`)`——编译态和纯运行态 100% 兼容！
-
-### 4.2 条件渲染：`When`（二选一）与 `Match`（异步三态）
-
-**日常判断一律用 `When(条件, 成立时界面, 不成立时界面?)`**：
-
-```ts
-// 单分支：是会员才显示金色徽标
-When(m.isVip, Badge('尊享 VIP').primary())
-
-// 双分支：有数据显示列表，没数据显示空状态
+// 双分支切换
 When(
   m.items.length > 0,
-  Text(`共找到 ${m.items.length} 条记录`),
-  Text('空空如也，快去创建第一条吧～').muted()
+  () => ItemTable(m),
+  () => Text('暂无数据').muted()
 )
 ```
 
-**对接 `.resource()` 异步接口时用 `Match(资源, { loading, error, ready })`**：
+#### 异步资源多态匹配：`Match(resource, branches)`
+
+专门用于消费 `model().resource(...)` 返回的异步状态机（`loading | error | ready`）：
 
 ```ts
-Match(DocSearch.articles, {
-  loading: () => Badge('正在检索文档...').muted(),
+Match(m.userProfile, {
+  loading: () => Text('正在加载用户信息...').muted(),
   error: (err) => Row(
-    Text(`加载出错：${err.message}`).danger(),
-    Button('重试').ghost().click(() => DocSearch.articles.refetch())
+    Text(`加载失败: ${err.message}`).danger(),
+    Button('重试').ghost().click(() => m.userProfile.refetch())
   ).middle(),
-  ready: (list) => For(list, (art) => Text(art.title).bold()),
+  ready: (user) => Text(`${user.name} (${user.role})`).bold(),
 })
 ```
 
-### 4.3 列表循环：`For`（自带行级靶向更新与 LIS 复用）
+---
+
+### 2.4 列表渲染：`For` 与虚拟滚动
+
+#### 细粒度键值列表：`For(items, by?, renderItem)`
+
+`For` 基于最长递增子序列（LIS）算法最小化 DOM 移动次数，并为每一行提供 `ReactiveItem<T>` 代理：
 
 ```ts
-// 1. 对象里有 id 或 key 字段时，连主键都不用传！
-For(m.items, (item, index) =>
+// 默认自动读取元素的 `id` 或 `key` 字段作为唯一键
+For(m.tasks, (task, index) =>
   Row(
     Text(`#${index() + 1}`).mono().muted(),
-    // 直接读 item.name、item.price！某一行改价时，不会牵连其他 999 行！
-    Text(item.name).bold(),
+    Text(task.title).bold(),
     Spacer(),
-    Text(`¥${item.price}`).primary().mono()
-  ).panel().pad(10).middle()
+    Badge(task.done ? '已完成' : '进行中').tone(task.done ? 'success' : 'muted')
+  )
+    .panel()
+    .pad(12)
+    .middle()
 )
 
-// 2. 如果对象主键不叫 id/key（比如叫 code），第二个参数直接传字段名字符串即可：
-For(m.currencies, 'code', (cur) => Text(`${cur.code}: ${cur.rate}`))
+// 若数据主键为其他字段名（如 'code'），可通过第二参数显式指定：
+For(m.regions, 'code', (region) => Text(region.label))
 ```
 
----
+> [!NOTE]
+> **深入理解：行级 $O(1)$ 更新机制**
+> 在 `For` 回调内部直接读取 `task.title` 或 `task.done` 时，订阅粒度精确到**当前行的该字段**。当列表中某一项的属性发生变化时，仅更新该行对应的单个 DOM 节点，`renderItem` 回调不会重新执行，也不会触发其余行的比对。
 
-## 第五课：表单输入、事件交互、校验与零踩坑拖拽
+#### 大规模数据虚拟列表：`VirtualList` 与 `DynamicVirtualList`
 
-### 5.1 受控输入（天生保护中文拼音输入法 IME！）
-
-以前写受控 `<input>` 时，中文用户敲拼音 `zhong` 还没按空格选词，外部信号一刷新就把拼音打断了。Kanso 的 `.onInput` 在底层原生做好了 `compositionstart / compositionend` 保护：
-
-```ts
-import { Checkbox, Column, Form, Input, Option, Select, Textarea } from '@kanso/core';
-
-Column(
-  { gap: 10 },
-  // 1. 文本输入框（.autofocus() 挂载后自动聚焦）
-  Input()
-    .placeholder('请输入任务标题...')
-    .value(m.title)
-    .autofocus()
-    .onInput((val) => m.setTitle(val))
-    .onKeyDown((e) => {
-      if (e.key === 'Enter') m.submit();
-    }),
-
-  // 2. 多行文本框
-  Textarea().rows(4).placeholder('补充详细描述...').value(m.desc).onInput(m.setDesc),
-
-  // 3. 下拉选择框（动态 Option 也会确保先挂载完选项再精准选中 value！）
-  Select()
-    .value(m.priority)
-    .onChange((val) => m.setPriority(val))
-    .children(
-      Option('low', '🟢 低优先级'),
-      Option('medium', '🟡 中优先级'),
-      Option('high', '🔴 高优先级')
-    ),
-
-  // 4. 复选框
-  Checkbox().checked(m.accepted).onChange((_val, checked) => m.setAccepted(checked))
-)
-```
-
-如果你喜欢非受控原生表单一次性提交，`Form` 原语会自动帮你阻止页面刷新并打包好 `FormData`：
+当列表规模达到数千至十万行时，应使用槽位池化虚拟滚动容器，将真实 DOM 节点数量恒定限制在可视窗口范围内：
 
 ```ts
-Form(
-  { gap: 12 },
-  Input().name('username').placeholder('用户名'),
-  Input().name('password').type('password').placeholder('密码'),
-  Button('登录').type('submit').primary()
-).onSubmit((formData) => {
-  console.log('提交用户名：', formData.get('username'));
-})
-```
+import { Text, VirtualList } from '@kanso/core';
+import { DynamicVirtualList } from '@kanso/ui';
 
-### 5.2 说话式表单校验 `.validate({...})`
-
-用户体验最好的表单校验是什么样？**没碰过的输入框别一上来就满屏飘红；用户改过某项（或点了提交）才精准提示那一项的错误。**
-Kanso 的 `.validate()` 把这套交互直接内置了：
-
-```ts
-import { Button, Column, Input, Text, When, model, view } from '@kanso/core';
-
-export const RegisterForm = model({
-  email: '',
-  password: '',
-  setEmail(v: string) {
-    this.email = v;
-    RegisterForm.touch('email'); // 用户输入后标记该字段已触碰
-  },
-  setPassword(v: string) {
-    this.password = v;
-    RegisterForm.touch('password');
-  },
-  submit() {
-    // touch() 不传参会标记所有字段并返回整体是否通过校验！
-    if (!RegisterForm.touch()) return;
-    alert(`注册成功：${this.email}`);
-  },
-}).validate({
-  email: (v) => (v.includes('@') ? null : '请输入包含 @ 的有效邮箱'),
-  password: (v) => (v.length >= 6 ? null : '密码长度至少需要 6 位'),
+// 1. 固定行高场景（模运算固定槽位池复用，滚动过程零 DOM 创建/销毁）
+VirtualList({
+  items: m.logs,
+  itemHeight: 32,
+  height: 400,
+  overscan: 4,
+  renderItem: (log) => Text(log.message).mono().font(12),
 });
 
-export const RegisterView = view(RegisterForm, (m) =>
-  Column(
-    { gap: 10, pad: 20 },
-    Input().placeholder('工作邮箱').value(m.email).onInput(m.setEmail),
-    // errorOf('email') 只有在字段已触碰且不合法时才返回错误文案，否则返回 ''
-    When(m.errorOf('email'), Text(m.errorOf('email')).danger().font(12)),
-
-    Input().type('password').placeholder('设置密码').value(m.password).onInput(m.setPassword),
-    When(m.errorOf('password'), Text(m.errorOf('password')).danger().font(12)),
-
-    Button('立即创建账号').primary().click(m.submit)
-  ).card().maxWidth(380)
-);
-```
-
-### 5.3 零踩坑原生拖拽（`.draggable()` + `.onDrop()`）
-
-写过原生 HTML5 Drag & Drop 的同学都知道有个巨坑：放置区如果不手动写 `ondragover = e => e.preventDefault()`，`ondrop` 死活不会触发。
-在 Kanso 里，**你只管写 `.onDrop(...)`，底层的 `dragover` 放行 Kanso 自动帮你补齐！**
-
-```ts
-// 拖拽卡片
-Row(Text(task.title))
-  .card()
-  .pad(12)
-  .draggable()
-  .onDragStart((e) => e.dataTransfer?.setData('text/plain', task.id))
-
-// 看板目标列（一句 .onDrop 直接搞定！）
-Column({ gap: 8, pad: 12 }, /* 列内卡片... */)
-  .panel()
-  .onDrop((e) => {
-    const taskId = e.dataTransfer?.getData('text/plain');
-    if (taskId) m.moveTaskToColumn(taskId, 'done');
-  })
+// 2. 不定高动态内容场景（基于 O(log N) Fenwick 树前缀和缓存 + ResizeObserver 自动测量）
+DynamicVirtualList({
+  items: m.comments,
+  estimatedItemHeight: 64,
+  height: 480,
+  renderItem: (comment) => Text(comment.body).pad(12),
+});
 ```
 
 ---
 
-## 第六课：组件拆分、私有局部状态与零 `<Provider>` 跨层传值
+### 2.5 组件拆分与静态内联
 
-### 6.1 怎么拆分子组件？（就是最普通的 TS 函数！）
-
-在 Kanso 里没有神秘的组件生命周期规范，**普通函数就是子组件**：
+在 Kanso 中，组件即返回 `Renderable` 的标准 TypeScript 函数：
 
 ```ts
-// ① 无参纯静态子组件：编译期甚至会直接内联融合进父组件的 <template> 里，0 运行时开销！
-const BrandHeader = () =>
-  Row(
-    Text('Kanso Cloud').heading(3),
-    Badge('PRO').pill().primary()
-  ).gap(8).middle();
+// 无参纯静态组件：编译期将直接内联融合至父组件的 <template> 字符串中，零运行时调用开销
+const StatusLegend = () =>
+  Row({ gap: 8 }, Badge('正常').success(), Badge('告警').danger()).middle();
 
-// ② 带参数的复用卡片组件
-function StatCard(label: string, valueFn: () => string, accent: string) {
+// 参数化组件：动态属性使用函数 getter 传递以保持细粒度响应性
+interface MetricCardProps {
+  label: string;
+  value: () => string;
+}
+
+export function MetricCard(props: MetricCardProps) {
   return Column(
     { gap: 4, pad: 16 },
-    Text(label).font(12).muted(),
-    Text(valueFn).font(26).bold().mono().color(accent)
+    Text(props.label).font(12).muted(),
+    Text(props.value).font(24).bold().mono().tabular()
   ).card();
 }
 ```
 
-### 6.2 组件私有局部状态：`.create()`
+---
 
-全局共享状态我们直接用 `export const Store = model({...})`；
-那如果页面上有 **4 个看板列**，每一列底部都有一个各自独立的“快捷新建输入框”，怎么让它们互不干扰？
-用同一个蓝图调用 **`.create(初始覆盖值?)`** 即可！**全局状态和局部状态是 100% 同一套语法**：
+## 3. 状态管理（Managing State）
 
-```ts
-const QuickDraft = model({
-  text: '',
-  setText(v: string) { this.text = v; },
-  clear() { this.text = ''; },
-});
+### 3.1 独立状态图 `model()`
 
-function KanbanColumn(columnTitle: string, onAdd: (title: string) => void) {
-  // 每次调用 KanbanColumn 都会克隆出一份完全隔离的局部状态实例！
-  const draft = QuickDraft.create();
+`model(init)` 用于构建与视图解耦的响应式状态图。它基于四态（`CLEAN / CHECK / DIRTY / COMPUTING`）Push-Pull 信号内核，天然免疫菱形依赖中间态闪烁（Glitch-Free）。
 
-  return Column(
-    { gap: 10, pad: 14 },
-    Text(columnTitle).bold(),
-    Row(
-      { gap: 6 },
-      Input().grow().placeholder('回车快速建单...').value(() => draft.text).onInput(draft.setText),
-      Button('+').primary().click(() => {
-        if (!draft.text.trim()) return;
-        onAdd(draft.text.trim());
-        draft.clear();
-      })
-    )
-  ).panel();
-}
-```
-
-### 6.3 跨深层组件共享数据：告别 `<Context.Provider>` 套娃金字塔
-
-Kanso 内部有一棵自动维护的 `Owner` 所有权树，父 `view` 用 `provide(Token, 值)` 放进去，底下隔了十层的子 `view` 直接 `inject(Token)` 就能拿出来，**不产生任何多余的包装标签**：
+一个扁平 `model` 定义包含三类成员：
+1. **数据字段**：转换为可读写的响应式信号（`Signal`）。
+2. **原生 `get` 访问器**：转换为按需惰性求值并带缓存的派生信号（`Derived`），各 getter 之间可按任意声明顺序互相通过 `this` 引用。
+3. **方法**：自动绑定 `this` 上下文，并自动包裹在 `batch()` 事务中（同一方法内的多次字段写入仅触发一次下游合并更新）。
 
 ```ts
-import { Badge, Column, createToken, inject, provide, view } from '@kanso/core';
+import { model } from '@kanso/core';
 
-// 1. 创建一个带默认值的类型安全令牌
-const TenantToken = createToken<{ orgName: string }>({ orgName: '默认空间' });
+export const OrderModel = model({
+  unitPrice: 120,
+  quantity: 2,
+  discountRate: 0.9,
 
-// 2. 深层子视图直接 inject
-const DeepUserBadge = view(() => {
-  const tenant = inject(TenantToken);
-  return Badge(`所属组织：${tenant.orgName}`).pill();
+  get subtotal(): number {
+    return this.unitPrice * this.quantity;
+  },
+  get finalAmount(): number {
+    return Math.round(this.subtotal * this.discountRate);
+  },
+
+  setQuantity(next: number) {
+    this.quantity = Math.max(1, next);
+  },
+  applyFlashDiscount() {
+    // 同一事务内修改多个字段，下游订阅仅收敛执行一次
+    this.quantity += 1;
+    this.discountRate = 0.8;
+  },
 });
-
-// 3. 顶层父视图直接 provide，干净利落！
-const WorkspaceRoot = view(() => {
-  provide(TenantToken, { orgName: '简素研发中心' });
-  return Column({ gap: 12 }, DeepUserBadge());
-});
-```
-
-### 6.4 清理副作用 `onCleanup`、退场动画 `onExit` 与错误边界 `Catch`
-
-```ts
-import { Button, Catch, Column, Text, onCleanup, onExit, view } from '@kanso/core';
-
-const LiveClock = view(() => {
-  // 1. 视图销毁（比如被 When 切走或路由跳转）时自动清理定时器
-  const timer = setInterval(() => console.log('tick'), 1000);
-  onCleanup(() => clearInterval(timer));
-
-  // 2. 节点被移除前先播放原生 Web Animations 淡出动画，播完才真正卸载 DOM！
-  let elRef: HTMLElement | null = null;
-  onExit(() => elRef?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 }).finished);
-
-  return Text('实时时钟运行中').ref((el) => { elRef = el; });
-});
-
-// 3. 局部异常隔离墙：子组件抛错绝不白屏，点一下 reset 原地满血复活！
-const SafeWidget = () =>
-  Catch(
-    () => LiveClock(),
-    (err, reset) => Row(
-      Text(`组件开小差了：${err.message}`).danger(),
-      Button('一键恢复').primary().click(reset)
-    )
-  );
 ```
 
 ---
 
-## 第七课：开箱即用 —— `@kanso/ui` 官方组件库与 `.use()` 万能生态桥
+### 3.2 深层响应式变更与局部实例 `.create()`
 
-### 7.1 原生顶层弹窗（`@kanso/core`）与 `@kanso/ui` 高阶组件
+#### 深层直接变更（Lazy Deep Proxy）
 
-Kanso 充分利用现代浏览器的 `<dialog>` Top-Layer 与 WAI-ARIA 标准，零 Portal、零 `z-index: 99999` 大战：
+`model` 对嵌套对象与数组采用基于 `WeakMap` 的按需惰性代理。你可以直接修改深层属性或调用数组变更方法（`push`、`pop`、`shift`、`unshift`、`splice`、`sort`、`reverse`），无需手动构造不可变浅拷贝：
 
 ```ts
-import { Button, Column, Dialog, Popover, Text } from '@kanso/core';
-import {
-  Combobox,
-  Drawer,
-  DynamicVirtualList,
-  SortableList,
-  Tabs,
-  Tooltip,
-  sparklineDirective,
-} from '@kanso/ui';
+export const BoardModel = model({
+  profile: { owner: 'Lin', department: 'Platform' },
+  todos: [{ id: 1, title: '完成编译器单测', done: false }],
+
+  renameOwner(name: string) {
+    // 仅唤醒订阅了 profile.owner 的节点，不会触发 todos 相关订阅
+    this.profile.owner = name;
+  },
+  addTodo(title: string) {
+    this.todos.push({ id: Date.now(), title, done: false });
+  },
+  toggleTodo(index: number) {
+    this.todos[index].done = !this.todos[index].done;
+  },
+});
 ```
 
-常用高阶组件速览：
-- **`Dialog({ open: m.open, onClose: m.close, title: '确认', content: () => ... })`**：居中模态框（自带背景毛玻璃遮罩、`Esc` 关闭与焦点保护）。
-- **`Drawer({ open: m.drawerOpen, onClose: m.closeDrawer, side: 'right', width: 420, title: '详情抽屉', content: () => ... })`**：左右侧滑抽屉。
-- **`Tabs({ active: m.tab, onChange: m.setTab, items: [{ id: 'a', label: '概览', badge: 3, content: () => ... }] })`**：支持键盘左右方向键切换的无障碍标签页。
-- **`Combobox({ value: m.assignee, onChange: m.setAssignee, options: [{ value: 'lin', label: '林工', hint: '前端' }] })`**：可实时搜索过滤 + `↑ / ↓ / Enter / Esc` 全键盘操作的下拉命令选择框。
-- **`Tooltip('快捷键 ⌘K', Button('搜索'))`**：悬停与键盘聚焦浮层提示。
-- **`SortableList({ items: m.steps, key: s => s.id, onReorder: m.setSteps, renderItem: item => ... })`**：拖拽排序列表。
-- **海量数据虚拟滚动双雄**：
-  - 固定行高 10 万行：用 `@kanso/core` 的 `VirtualList({ items, itemHeight: 36, height: 400, renderItem })`；
-  - **不定高动态测量 10 万行**：用 `@kanso/ui` 的 `DynamicVirtualList({ items, estimatedItemHeight: 56, height: 400, renderItem })`（内置 $O(\log N)$ Fenwick 树动态维护偏移量！）。
+#### 组件级隔离实例：`.create(overrides?)`
 
-### 7.2 万能原生 DOM 生态桥：`.use(directive, options?)`
-
-*“老师，我想在 Kanso 里用 ECharts、Monaco 编辑器、Three.js、或者自己画 Canvas 怎么办？需要等别人写 `kanso-echarts` 封装包吗？”*
-
-**完全不需要！** 只要有 `.use()`，全天下所有的原生 JS 库都是 Kanso 的一等公民。
-写一个指令（`DomDirective<DOM元素类型, 参数类型>`）只需要固定三步：**挂载初始化 -> `update` 响应信号 -> `destroy` 自动销毁**：
+每一个 `model()` 返回值既可直接作为全局单例使用，也可作为**蓝图（Blueprint）**调用 `.create()` 生成状态完全隔离的局部实例（常用于多实例表单、看板分列草稿或并行单元测试）：
 
 ```ts
-import { Box, Column, view, type DomDirective } from '@kanso/core';
+const DraftBlueprint = model({
+  content: '',
+  setContent(v: string) {
+    this.content = v;
+  },
+  reset() {
+    this.content = '';
+  },
+});
 
-// 示例：15 行把任意第三方图表库（以 ECharts 为例）接进 Kanso 信号系统！
-const echartsDirective: DomDirective<HTMLDivElement, Record<string, unknown>> = (el, initialOption) => {
-  const chart = myEcharts.init(el);
-  chart.setOption(initialOption);
+// 在视图函数内创建组件私有的局部状态实例（初始值自动深拷贝隔离）
+function CommentEditor(initialText = '') {
+  const localDraft = DraftBlueprint.create({ content: initialText });
+  return Input().value(() => localDraft.content).onInput(localDraft.setContent);
+}
+```
 
-  const onResize = () => chart.resize();
-  window.addEventListener('resize', onResize);
+---
+
+### 3.3 声明式表单校验 `.validate()` 与持久化 `.persist()`
+
+#### 表单校验：`.validate(rules)`
+
+`.validate()` 为模型扩展响应式校验状态与辅助方法：
+- `errors`：各字段实时校验结果对象（合法时为空字符串 `''`）；
+- `touched`：字段触碰状态表；
+- `isValid`：布尔派生属性，所有规则均通过时为 `true`；
+- `errorOf(field)`：**仅当字段已被 `touch` 且不合法时**返回错误消息（避免表单初次渲染时出现满屏错误提示）；
+- `touch(field?)`：标记单个或全部字段为已触碰，无参调用时返回当前 `isValid` 布尔值；
+- `resetValidation()`：清除所有字段的 `touched` 状态。
+
+```ts
+export const AccountForm = model({
+  email: '',
+  age: 18,
+  setEmail(v: string) {
+    this.email = v;
+    AccountForm.touch('email');
+  },
+  submit() {
+    if (!AccountForm.touch()) return;
+    // 执行提交逻辑...
+  },
+}).validate({
+  email: (v) => (v.includes('@') ? null : '请输入有效的邮箱地址'),
+  age: (v) => (v >= 18 ? null : '注册用户需年满 18 周岁'),
+});
+```
+
+#### 本地存储同步：`.persist(key, options?)`
+
+一行代码实现模型可写字段与 `localStorage` 的初始化水合与响应式自动持久化（在 Node/Edge SSR 环境下自动安全降级）：
+
+```ts
+export const WorkspacePrefs = model({
+  theme: 'dark',
+  sidebarWidth: 240,
+  ephemeralQuery: '',
+}).persist('workspace-prefs-v1', {
+  pick: ['theme', 'sidebarWidth'], // 仅持久化白名单字段
+});
+```
+
+---
+
+### 3.4 异步资源与竞态取消 `.resource()`
+
+使用 `.resource(name, sourceFn, fetcher)` 声明依赖响应式参数的异步数据流。每当 `sourceFn` 的返回值变化时，Kanso 会自动触发上一次未完成请求的 `AbortSignal`，从架构层根除异步竞态覆盖问题：
+
+```ts
+export const PackageSearch = model({
+  query: 'kanso',
+  setQuery(q: string) {
+    this.query = q;
+  },
+}).resource(
+  'results',
+  (s) => s.query,
+  async (query, { signal }) => {
+    const response = await fetch(`/api/packages?q=${encodeURIComponent(query)}`, { signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json() as Promise<Array<{ name: string; version: string }>>;
+  }
+);
+```
+
+生成的资源属性（如 `PackageSearch.results`）包含 `{ status: 'loading' | 'error' | 'ready', data, error, refetch() }`，可直接配合 `Match()` 渲染。
+
+---
+
+## 4. 添加交互（Adding Interactivity）
+
+### 4.1 事件处理与委托机制
+
+- **点击与指针事件**：`.click(handler)`（等价于 `.onPress(handler)`，底层采用文档级单监听器冒泡委托，大幅降低大列表挂载内存开销）、`.dblclick(handler)`。
+- **键盘与焦点事件**：`.onKeyDown(handler)`、`.onFocus(handler)`、`.onBlur(handler)`。
+- **通用 DOM 事件**：`.on(eventName, handler)` 支持绑定任意标准或自定义 DOM 事件（具备完整的 `HTMLElementEventMap` 类型推导），并在所属 `Owner` 卸载时自动移除监听器。
+
+---
+
+### 4.2 受控表单控件与 IME 输入保护
+
+Kanso 的 `.onInput` 内置了 `compositionstart` / `compositionend` 状态追踪。在使用中文、日文、韩文输入法拼写过程中，不会提前触发受控值回写，确保输入法候选词缓冲不被外部信号更新打断。
+
+```ts
+import { Button, Checkbox, Form, Input, Option, Select, Textarea } from '@kanso/core';
+
+// 受控输入控件
+Input()
+  .value(m.keyword)
+  .placeholder('搜索任务...')
+  .autofocus()
+  .onInput((value) => m.setKeyword(value));
+
+Textarea()
+  .rows(3)
+  .value(m.notes)
+  .onInput((value) => m.setNotes(value));
+
+// Select 编译器与运行时均保证先挂载子 Option 节点，再同步当前选中 value
+Select()
+  .value(m.status)
+  .onChange((value) => m.setStatus(value))
+  .children(
+    Option('todo', '待处理'),
+    Option('doing', '进行中'),
+    Option('done', '已完成')
+  );
+
+Checkbox()
+  .checked(m.agreed)
+  .onChange((_val, checked) => m.setAgreed(checked));
+
+// 原生 FormData 提交（自动调用 e.preventDefault()）
+Form(
+  { gap: 12 },
+  Input().name('title'),
+  Button('保存').type('submit').primary()
+).onSubmit((formData) => {
+  const title = String(formData.get('title') ?? '');
+  m.createItem(title);
+});
+```
+
+---
+
+### 4.3 原生拖放交互
+
+Kanso 对 HTML5 原生拖放 API 进行了人机工学封装。当元素声明 `.onDrop(handler)` 时，若未显式定义 `.onDragOver()`，框架会自动注册 `dragover` 的 `preventDefault()` 放行逻辑，避免遗漏导致无法放置的问题：
+
+```ts
+// 拖拽源
+Row(Text(item.title))
+  .card()
+  .pad(10)
+  .draggable()
+  .onDragStart((e) => {
+    e.dataTransfer?.setData('text/plain', String(item.id));
+  });
+
+// 放置目标区
+Column({ gap: 8, pad: 12 })
+  .panel()
+  .onDrop((e) => {
+    const id = Number(e.dataTransfer?.getData('text/plain'));
+    if (!Number.isNaN(id)) m.moveItem(id);
+  });
+```
+
+---
+
+## 5. 逃生舱与工程化扩展（Escape Hatches & Scaling Up）
+
+### 5.1 词法作用域依赖注入：`createToken` / `provide` / `inject`
+
+当需要在多层级视图树之间共享配置或局部模型实例时，使用基于 `Owner` 树向上查找的令牌机制，无需在 DOM 中包裹额外的 `<Provider>` 组件节点：
+
+```ts
+import { Text, createToken, inject, provide, view } from '@kanso/core';
+
+export const LocaleToken = createToken<'zh-CN' | 'en-US'>('zh-CN');
+
+const GreetingLabel = view(() => {
+  const locale = inject(LocaleToken);
+  return Text(locale === 'zh-CN' ? '欢迎回来' : 'Welcome back');
+});
+
+export const PageContainer = view(() => {
+  provide(LocaleToken, 'en-US');
+  return GreetingLabel();
+});
+```
+
+---
+
+### 5.2 原生 DOM 指令桥 `.use()` 与节点引用 `.ref()`
+
+- **一次性获取真实 DOM 元素**：调用 `.ref((el) => { ... })`。
+- **响应式接入第三方原生 DOM 库（ECharts、Canvas 2D、Monaco、WebGL、IntersectionObserver 等）**：编写符合 `DomDirective<El, Opts>` 签名的指令函数并通过 `.use(directive, reactiveOptions)` 挂载。Kanso 会在首次挂载时传入初始参数，在信号变更时调用 `update(nextOptions)`，并在视图卸载时自动调用 `destroy()`。
+
+```ts
+import { Box, view, type DomDirective } from '@kanso/core';
+
+export interface ChartConfig {
+  series: number[];
+  color: string;
+}
+
+export const canvasBarDirective: DomDirective<HTMLCanvasElement, ChartConfig> = (
+  canvas,
+  initialConfig
+) => {
+  const render = (cfg: ChartConfig) => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // 绘制逻辑...
+  };
+
+  render(initialConfig);
 
   return {
-    // 每当传入的信号数据变化，Kanso 自动调用 update！
-    update(nextOption) {
-      chart.setOption(nextOption);
+    update(nextConfig) {
+      render(nextConfig);
     },
-    // 每当节点从页面卸载，Kanso 自动调用 destroy 释放内存！
     destroy() {
-      window.removeEventListener('resize', onResize);
-      chart.dispose();
+      // 释放外部实例或观察器监听
     },
   };
 };
 
-// 在视图里一行直连！甚至可以直接用 @kanso/ui 自带的 sparklineDirective 画高清 Canvas 趋势图：
-export const MetricsPanel = view(DashboardStore, (m) =>
-  Column(
-    { gap: 12 },
-    // 接入自定义 ECharts 指令
-    Box().fullWidth().height(280).use(echartsDirective, () => m.chartOption),
-    // 或者零外部依赖直接画高清 Canvas 折线面积图
-    Box().as('canvas').fullWidth().height(76).use(sparklineDirective, () => ({
-      values: [...m.trendPoints],
+// 在视图中绑定响应式参数
+export const AnalyticsChart = view(MetricsModel, (m) =>
+  Box()
+    .as('canvas')
+    .fullWidth()
+    .height(160)
+    .use(canvasBarDirective, () => ({
+      series: [...m.points],
       color: '#6366f1',
     }))
-  )
 );
 ```
 
 ---
 
-## 第八课：多页路由、DevTools 源码拾取与无浏览器 `0ms` 单测
+### 5.3 副作用清理、退场协同与错误边界
 
-### 8.1 类型安全路由（`@kanso/router`）
+- **`onCleanup(fn)`**：在当前视图、`When` 分支或列表行对应的 `Owner` 销毁时同步执行清理逻辑（如清除定时器、断开 WebSocket）。
+- **`onExit(fn)`**：注册返回 `Promise` 的退场动画钩子。当条件分支切换或节点移除时，Kanso 会立即停止该分支的响应式副作用，但**延迟真实 DOM 节点的移除直至 `Promise` 完成**。
+- **`Catch(tryRender, fallback)`**：声明式错误边界。捕获子视图渲染与响应式更新期间抛出的异常，并提供 `reset()` 回调实现局部子树自愈恢复。
+- **`defineElement(tagName, viewFn)`**：将任意 Kanso 视图封装为标准 Custom Element（Web Component），可直接嵌入现有的 React、Vue 或静态 HTML 页面中。
 
-路径里的 `:id` 参数会自动通过 TypeScript 模板字面量推导出精确类型，写错参数名直接编译期报错：
+---
+
+### 5.4 官方无头组件库、路由、SSR 与测试
+
+#### 官方组件套件（`@kanso/core` & `@kanso/ui`）
+
+- `@kanso/core` 内置基于浏览器原生 Top-Layer 的 `Dialog`、`Popover` 与 `Portal`。
+- `@kanso/ui`（零外部依赖，支持按需 Tree-Shaking）提供符合 WAI-ARIA 键盘无障碍规范的 `Tabs`、`Drawer`（侧滑抽屉）、`Combobox`（可搜索命令下拉框）、`Tooltip`、`SortableList`、`DynamicVirtualList`，以及内置指令 `sparklineDirective` 与 `clickOutsideDirective`。
+
+#### 类型安全路由（`@kanso/router`）
 
 ```ts
 import { Link, RouterOutlet, createRouter, route } from '@kanso/router';
-import { Column, Row, Text } from '@kanso/core';
+import { Text } from '@kanso/core';
 
 export const router = createRouter({
-  mode: 'hash', // 支持 'history' | 'hash' | 'memory'
-  useViewTransitions: true, // 自动启用浏览器原生平滑视图过渡动画！
+  mode: 'history',
+  useViewTransitions: true,
   routes: [
+    route({ path: '/', view: () => HomeView() }),
     route({
-      path: '/',
-      view: () => Text('首页总览').heading(1),
+      path: '/issues/:issueId',
+      preload: ({ params }) => IssueModel.fetchById(params.issueId),
+      view: (ctx) => Text(() => `Issue #${ctx.params().issueId}`),
     }),
     route({
-      path: '/projects/:projectId',
-      // 路由跳转前并行预加载数据（消除瀑布流等待）
-      preload: ({ params }) => ProjectStore.load(params.projectId),
-      // ctx.params().projectId 自动推导为 string 类型！
-      view: (ctx) => Text(() => `当前项目 ID：${ctx.params().projectId}`),
-    }),
-    route({
-      path: '/settings',
-      // 按需懒加载代码分包
-      lazy: () => import('./views/settings').then((m) => m.SettingsView),
+      path: '/analytics',
+      lazy: () => import('./views/analytics').then((m) => m.AnalyticsView),
     }),
   ],
 });
-
-export const Shell = () =>
-  Column(
-    Row({ gap: 16, pad: 16 }, Link({ to: '/', children: '首页' }), Link({ to: '/projects/kanso-1', children: '项目详情' })),
-    RouterOutlet(router)
-  );
 ```
 
-### 8.2 开发调试与时间旅行（`@kanso/devtools`）
+#### 服务端渲染与乱序流式水合（`@kanso/ssr`）
 
-在入口 `main.ts` 里挂上 `mountDevtools`：
+- `renderToString` / `renderSSR` / `renderSSRAsync`：无 `jsdom` 依赖的高吞吐服务端渲染，基于 `AsyncLocalStorage` 隔离并发请求上下文。
+- `AsyncBoundary` + `renderToStreamAsync`：Web 标准 `ReadableStream` 乱序异步流式 SSR，首包立即输出同步骨架，各异步边界按实际完成先后独立推送 `<template>` 替换块，消除慢接口队头阻塞。
+- `Island` + `hydrateIslands`：支持 `eager`、`visible`、`interaction` 三种水合策略的原地无损 DOM 领养（不重建已有节点、不丢失焦点）。
 
-```ts
-import { mountDevtools } from '@kanso/devtools';
+#### 开发者工具（`@kanso/devtools`）与单元测试（`@kanso/testing`）
 
-if (import.meta.env.DEV) {
-  mountDevtools({
-    models: { cart: CartStore, auth: RegisterForm },
-  });
-}
-```
-
-你将立刻获得两大调试超能力：
-1. **状态快照时间旅行（Time-Travel）**：点击 `+ 记录快照`，随便在页面上增删改查后，随时一键把整套业务状态回滚到任意历史时刻；
-2. **`Alt + 左键点击` 视觉源码溯源**：按住键盘 `Alt` 键（或点击悬浮窗里的 `🎯 拾取`）把鼠标移到页面任意按钮、卡片上，直接浮现 `<button> · src/views/cart.ts:42`，再也不用全局搜文案找组件在哪了！
-
-### 8.3 为什么 Kanso 的业务代码最好写单测？
-
-因为 `model` 彻底脱离了 DOM！测购物车满减、表单校验、异步状态机，**连 `happy-dom / jsdom` 都不需要启动**，直接在 Vitest 里像测普通 Python / TS 函数一样 `0ms` 跑完：
+- **调试与源码定位**：开发环境挂载 `mountDevtools({ models })` 后，支持多时间点状态快照回滚（Time-Travel），并可通过 **`Alt + Click`**（或面板中的 `🎯 拾取`）高亮并定位页面任意元素对应的 `.ts` 源文件与行号（`data-k-loc`）。
+- **无头模型测试**：由于 `model` 不耦合 DOM，业务逻辑可直接在 Node / Vitest 环境中进行零延迟验证：
 
 ```ts
 import { expect, test } from 'vitest';
-import { CartStore } from './cart.model';
+import { OrderModel } from './order.model';
 
-test('满减与商品勾选算价准确无误', () => {
-  // 用 .create() 创建干净隔离的测试实例
-  const cart = CartStore.create({ coupon: 50, vip: false });
+test('calculates discounted amount reactively', () => {
+  const order = OrderModel.create({ unitPrice: 100, quantity: 2 });
+  expect(order.finalAmount).toBe(180);
 
-  cart.addItem('TypeScript 实战指南', 100);
-  expect(cart.items.length).toBe(3);
+  order.applyFlashDiscount();
+  expect(order.finalAmount).toBe(240);
 
-  cart.toggleItem(1); // 取消勾选第 1 件商品
-  expect(cart.payable).toBe(1299 + 100 - 50);
-
-  cart.dispose();
+  order.dispose();
 });
 ```
 
 ---
 
-## 课后小抄：React / Vue 老手转 Kanso 一表通 & 五大新手错题本
+## 6. 核心 API 速查表（API Reference Summary）
 
-### 1. 跨框架概念速查对照表
-
-| 你以前想做的事 | React / Vue 习惯写法 | Kanso 的“说话式”写法 |
+| 领域 | 核心 API | 说明 |
 | :--- | :--- | :--- |
-| 纵向 / 横向 Flex 布局 | `<div className="flex flex-col gap-3">` | `Column({ gap: 12 }, ...)` / `Row({ gap: 12 }, ...)` |
-| 左右顶开两端对齐 | `justify-between items-center` | `Row(左, Spacer(), 右).between()` |
-| 定义状态并深层修改数组 | `setItems(prev => prev.map(...))` | `model({ items: [...] })` 里直接 `this.items[0].done = true` |
-| 计算派生属性 | `useMemo(() => ..., [deps])` / `computed` | `model` 里直接写原生 `get total() { return ... }` |
-| 监听参数拉后端接口 | `useEffect` + 手写 `AbortController` | `model(...).resource('data', s => s.id, (id, { signal }) => ...)` |
-| 条件显示元素 | `{isVip ? <Badge /> : null}` / `v-if` | `When(m.isVip, Badge('VIP'))` |
-| 列表循环渲染 | `{list.map(x => <Row key={x.id} />)}` / `v-for` | `For(m.list, (item) => Row(Text(item.name)))` |
-| 组件内私有独立状态 | `const [draft, setDraft] = useState('')` | `const draft = DraftBlueprint.create()` |
-| 跨层级共享上下文 | `<ThemeCtx.Provider value={...}>` 套娃 | `provide(Token, val)` + `inject(Token)`（零包装节点） |
-| 接入 ECharts / Canvas | `useRef` + `useEffect` 手动同步与销毁 | `.use(myDirective, () => m.chartData)` |
-| 封装嵌入老 React/Vue 项目 | 无法跨框架混用或需带 40KB 运行时 | `defineElement('my-widget', MyView)` 导出 `< 3 KB` 原生 Web Component |
-
----
-
-### 2. Kanso 老师的“五大新手错题本”（必看防踩坑！）
-
-1. **❌ 错题一：以为 `view()` 会像 React 组件一样每次状态变了重新执行**
-   - *错误写法*：在 `view(Store, (m) => { const label = m.count > 5 ? '多' : '少'; return Text(label); })` 的函数体顶层先把 `m.count` 算成死字符串变量 `label`。
-   - *正确理解*：`view` 函数体只跑 1 次！想让表达式保持响应式，直接把表达式写进原语槽位里：`Text(m.count > 5 ? '多' : '少')`，或者在 `model` 里写成 `get label() { return this.count > 5 ? '多' : '少'; }` 再传 `Text(m.label)`！
-
-2. **❌ 错题二：把动态变化的状态传给静态布局修饰词（如 `.pad(m.dynPad)`）**
-   - *原因*：`.pad()` / `.gap()` / `.width()` 是专门在构建期蒸发成静态 CSS 类的。
-   - *正确写法*：静态常量用 `.pad(16)`；需要随信号实时动画或拖拽改变的尺寸/位置，一律用 `.css({ padding: m.dynPad })`！
-
-3. **❌ 错题三：在 `model` 里还苦哈哈地手写浅拷贝 `this.list = this.list.map(...)`**
-   - *正确写法*：Kanso `model` 已经内置了惰性深层代理！放心大胆地像写 Python 一样 `this.list.push(item)`、`this.list.splice(idx, 1)`、`item.done = !item.done`，不仅代码少一半，而且性能更好（只唤醒真正变了的那个叶子字段）！
-
-4. **❌ 错题四：在 `view` 里手写 `fetch` 拉取首屏或联动数据**
-   - *正确写法*：网络请求属于状态图层的职责。把请求放进 `model(...).resource(...)`（自动享受 `AbortSignal` 防竞态取消与 SSR 服务端等待），界面层只管用 `Match(m.res, { loading, error, ready })` 优雅声明三种画面即可。
-
-5. **❌ 错题五：用 `z-index: 9999` 的绝对定位 `Box` 手搓弹窗和侧边抽屉**
-   - *正确写法*：直接用 `@kanso/core` 的 `Dialog` / `Popover` 或 `@kanso/ui` 的 `Drawer`！它们基于浏览器原生顶层（Top-Layer `<dialog>`），永远不会被父元素的 `overflow: hidden` 裁切，还自带无障碍键盘 `Esc` 关闭与焦点还原。
-
----
-
-## 结业实战作业：去演练场亲手试一试！
-
-光看不练假把式！老师给你准备好了零配置的 **三栏实时 AOT 编译演练场**：
-- 在终端运行：`pnpm dev:playground`（或直接访问在线版 [https://jasper-jiang01.github.io/kanso/](https://jasper-jiang01.github.io/kanso/)）
-- 左栏随便改两行本文学到的 `Row / Column / When / For / model`，右栏就能**实时看到 Rust/AOT 编译器帮你生成的 `<template>` 和 `_k0` 原子 CSS**！
-
-祝你在 Kanso 的世界里，重新找回写代码最纯粹、最直觉的快乐！
+| **状态图** | `model({ field, get derived(), action() })` | 创建脱离 DOM 的响应式模型单例与蓝图 |
+| **模型扩展** | `.create()` / `.validate()` / `.persist()` / `.resource()` | 局部实例克隆、表单校验、本地存储同步、防竞态异步资源 |
+| **视图与挂载** | `view(Model?, fn)` / `mount(App, root)` / `defineElement()` | 声明单次执行视图投影、挂载 DOM、导出标准 Web Component |
+| **空间原语** | `Column`, `Row`, `Grid`, `Stack`, `Box`, `Spacer`, `Divider` | 弹性、网格与层叠布局原语 |
+| **内容与表单** | `Text`, `Badge`, `Button`, `Image`, `Form`, `Input`, `Select`, `Option`, `Checkbox`, `Textarea` | 语义化内容节点与内置 IME 保护的表单控件 |
+| **控制流** | `When(cond, then, else?)` / `Match(res, branches)` / `For(list, fn)` | 细粒度条件分支、异步状态匹配与 LIS 键值列表 |
+| **高阶样式** | `.hover()`, `.dark()`, `.sm/.md/.lg()`, `.container()`, `.cq()`, `keyframes()`, `.css()` | 编译期零运行时原子 CSS 提取与动态样式绑定 |
+| **逃生舱与生命周期** | `.use(directive, opts)` / `.ref()` / `onCleanup()` / `onExit()` / `Catch()` | 第三方原生 DOM 库桥接、清理钩子、退场动画协同与错误边界 |
+| **依赖注入** | `createToken(default?)` / `provide(token, val)` / `inject(token)` | 基于 `Owner` 树的零包装节点词法依赖注入 |

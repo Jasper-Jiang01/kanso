@@ -10,7 +10,7 @@
 ![Zero JSX](https://img.shields.io/badge/代码风格-Python%20说话式纯%20TS-3b82f6)
 [![License: MIT](https://img.shields.io/badge/开源协议-MIT-f59e0b.svg)](./LICENSE)
 
-[English](./README.md) · **简体中文** · [语法教学公开课](./docs/SYNTAX_GUIDE.md) · [在线实时编译演练场](https://jasper-jiang01.github.io/kanso/) · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
+[English](./README.md) · **简体中文** · [官方语法指南](./docs/SYNTAX_GUIDE.md) · [在线实时编译演练场](https://jasper-jiang01.github.io/kanso/) · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
 
 </div>
 
