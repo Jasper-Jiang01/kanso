@@ -36,6 +36,7 @@ body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-fon
 .k-v-primary{background:var(--k-primary);color:var(--k-primary-fg);border-color:transparent}
 .k-input:focus,.k-textarea:focus,.k-select:focus{border-color:var(--k-primary)}
 .k-stack>*{grid-area:1/1}
+._pic>img{display:block;width:100%;height:100%;object-fit:inherit;border-radius:inherit}
 .k-dialog{border:1px solid var(--k-border);border-radius:14px;background:var(--k-surface);color:var(--k-text);padding:20px;max-width:460px;width:calc(100% - 32px);box-shadow:0 16px 48px rgba(0,0,0,.45)}
 .k-dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}
 .k-popover{border:1px solid var(--k-border);border-radius:10px;background:var(--k-elevated);color:var(--k-text);padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);margin:8px auto}
@@ -81,7 +82,7 @@ function toCssSize(v: number | string): string {
 const BASE_PRIMITIVE_CLASSES = new Set([
   '_col', '_row', '_stack', '_grid', '_box', '_text', '_badge', '_btn',
   '_input', '_textarea', '_select', '_checkbox', '_label', '_hr', '_img',
-  '_svg', '_unstyled',
+  '_pic', '_svg', '_unstyled',
 ]);
 
 const PRESERVED_CLASSES = new Set([
@@ -125,6 +126,7 @@ const STATIC_RULES: Record<string, string> = {
   _label: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer',
   _hr: 'border:none;border-top:1px solid var(--k-border);margin:0;width:100%',
   _img: 'display:block;object-fit:cover',
+  _pic: 'display:block;line-height:0;object-fit:cover',
   _svg: 'display:inline-flex;align-items:center;justify-content:center;line-height:0;flex-shrink:0',
   _unstyled:
     'display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;margin:0;color:inherit;font:inherit;cursor:pointer;outline:none;appearance:none',
@@ -299,6 +301,9 @@ export class AtomicCssSheet {
   }
   transition(v: string): string {
     return this.addRaw(`_tr_${sanitizeToken(v)}`, `transition:${v}`);
+  }
+  fit(v: string): string {
+    return this.addRaw(`_fit_${sanitizeToken(v)}`, `object-fit:${v}`);
   }
   customCss(kebabProp: string, val: string): string {
     return this.addRaw(

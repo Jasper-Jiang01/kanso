@@ -1,9 +1,11 @@
 export {
   compileKanso,
+  extractModuleConstants,
   type CompileOptions,
   type CompileResult,
   type CompileStats,
   type CompileWarning,
+  type StaticConstValue,
 } from './lower.js';
 export {
   AtomicCssSheet,

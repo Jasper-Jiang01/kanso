@@ -458,5 +458,5 @@ function build<S extends object>(
   return inst as ModelBlueprint<S>;
 }
 
-export const model = <S extends object>(init: S): ModelBlueprint<S> =>
+export const model = <S extends object>(init: S & ThisType<S>): ModelBlueprint<S> =>
   build<S>(init as Record<string, unknown>, []);

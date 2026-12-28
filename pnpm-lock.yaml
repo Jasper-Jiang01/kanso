@@ -100,6 +100,16 @@ importers:
         specifier: workspace:*
         version: link:../../packages/vite-plugin
 
+  examples/vivo:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@kanso/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+
   packages/compiler:
     dependencies:
       acorn:

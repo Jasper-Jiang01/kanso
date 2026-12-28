@@ -1,15 +1,20 @@
 /// <reference path="../virtual.d.ts" />
-import type { Plugin } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Plugin, ViteDevServer } from 'vite';
 import {
   AtomicCssSheet,
   BASE_ATOMIC_CSS,
   compileKanso,
+  extractModuleConstants,
   formatAtomicRule,
   type CompileStats,
+  type StaticConstValue,
 } from '@kanso/compiler';
 
 const VIRTUAL_CSS_ID = 'virtual:kanso.css';
 const RESOLVED_CSS_PREFIX = '\0virtual:kanso-css:';
+const BASE_CSS_MODULE_ID = `${RESOLVED_CSS_PREFIX}base.css`;
 const VIRTUAL_STATS_ID = 'virtual:kanso-stats';
 const RESOLVED_STATS_ID = '\0virtual:kanso-stats';
 
@@ -63,10 +68,54 @@ export function kansoPlugin(): Plugin {
   const emittedKeys = new Set<string>();
   const cssChunks = new Map<string, string>();
   const perFileStats = new Map<string, CompileStats>();
+  const constCache = new Map<string, { mtimeMs: number; consts: Record<string, StaticConstValue> }>();
+  const constImporters = new Map<string, Set<string>>();
   let chunkSeq = 0;
-  let baseEmitted = false;
   let sampleSnippet = '';
   let isServe = false;
+  let server: ViteDevServer | null = null;
+
+  const resolveTsSibling = (specifier: string, importerId: string): string | null => {
+    if (!specifier.startsWith('.')) return null;
+    const baseDir = path.dirname(importerId);
+    const stripped = specifier.replace(/\.(?:js|mjs|ts|mts)$/, '');
+    const candidates = [
+      path.resolve(baseDir, specifier),
+      path.resolve(baseDir, `${stripped}.ts`),
+      path.resolve(baseDir, `${stripped}/index.ts`),
+    ];
+    for (const cand of candidates) {
+      if (cand.endsWith('.ts') && fs.existsSync(cand)) return cand;
+    }
+    return null;
+  };
+
+  const resolveImportedConsts = (
+    specifier: string,
+    importerId: string
+  ): Record<string, StaticConstValue> | null => {
+    const resolved = resolveTsSibling(specifier, importerId);
+    if (!resolved) return null;
+    try {
+      const st = fs.statSync(resolved);
+      let dependents = constImporters.get(resolved);
+      if (!dependents) {
+        dependents = new Set();
+        constImporters.set(resolved, dependents);
+      }
+      dependents.add(importerId);
+
+      const hit = constCache.get(resolved);
+      if (hit && hit.mtimeMs === st.mtimeMs) return hit.consts;
+
+      const src = fs.readFileSync(resolved, 'utf8');
+      const consts = extractModuleConstants(src, resolved);
+      constCache.set(resolved, { mtimeMs: st.mtimeMs, consts });
+      return consts;
+    } catch {
+      return null;
+    }
+  };
 
   const getTotals = () => {
     let templatesExtracted = 0;
@@ -96,30 +145,51 @@ export function kansoPlugin(): Plugin {
       sheet.setMinify(!isServe);
     },
 
+    configureServer(srv) {
+      server = srv;
+    },
+
     buildStart() {
       sheet.clear();
       emittedKeys.clear();
       cssChunks.clear();
       perFileStats.clear();
+      constCache.clear();
+      constImporters.clear();
       chunkSeq = 0;
-      baseEmitted = false;
       sampleSnippet = '';
     },
 
+    handleHotUpdate(ctx) {
+      const cleanFile = ctx.file.split('?')[0];
+      constCache.delete(cleanFile);
+      const importers = constImporters.get(cleanFile);
+      if (importers && importers.size > 0) {
+        const extra = [];
+        for (const imp of importers) {
+          const mod = ctx.server.moduleGraph.getModuleById(imp);
+          if (mod) {
+            ctx.server.moduleGraph.invalidateModule(mod);
+            extra.push(mod);
+          }
+        }
+        if (extra.length > 0) {
+          return [...ctx.modules, ...extra];
+        }
+      }
+      return undefined;
+    },
+
     resolveId(id) {
-      if (id === VIRTUAL_CSS_ID) return `${RESOLVED_CSS_PREFIX}base.css`;
+      if (id === VIRTUAL_CSS_ID) return BASE_CSS_MODULE_ID;
       if (id.startsWith(RESOLVED_CSS_PREFIX)) return id;
       if (id === VIRTUAL_STATS_ID) return RESOLVED_STATS_ID;
       return null;
     },
 
     load(id) {
-      if (id === `${RESOLVED_CSS_PREFIX}base.css`) {
-        if (!baseEmitted) {
-          baseEmitted = true;
-          return BASE_ATOMIC_CSS;
-        }
-        return '';
+      if (id === BASE_CSS_MODULE_ID) {
+        return BASE_ATOMIC_CSS;
       }
       if (id.startsWith(RESOLVED_CSS_PREFIX)) {
         return cssChunks.get(id) ?? '';
@@ -135,7 +205,18 @@ export function kansoPlugin(): Plugin {
       if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
       if (!code.includes('@kanso/core')) return null;
 
-      const result = compileKanso(code, cleanId, sheet, { devSourceLoc: isServe });
+      // In serve mode, compile each file into its own deterministic sheet so HMR re-transforms
+      // never orphan shared atomic CSS rules (`_row`, `_box`, etc.) owned by that module!
+      const targetSheet = isServe ? new AtomicCssSheet() : sheet;
+      const result = compileKanso(code, cleanId, targetSheet, {
+        devSourceLoc: isServe,
+        resolveImportedConsts,
+      });
+      if (isServe && result.transformed) {
+        for (const [cls, body] of result.rules) {
+          sheet.addRaw(cls, body);
+        }
+      }
 
       const hasManualHot = code.includes('import.meta.hot');
       const isMountEntry = isServe && !hasManualHot && /\bmount\s*\(/.test(code);
@@ -164,24 +245,34 @@ export function kansoPlugin(): Plugin {
         }
       }
 
-      let deltaCss = '';
-      if (!baseEmitted) {
-        baseEmitted = true;
-        deltaCss += BASE_ATOMIC_CSS;
-      }
-      for (const [cls, body] of result.rules) {
-        if (!emittedKeys.has(cls)) {
-          emittedKeys.add(cls);
-          deltaCss += formatAtomicRule(cls, body);
+      let trailer = `\nimport ${JSON.stringify(BASE_CSS_MODULE_ID)};\n`;
+      if (isServe) {
+        const modCssId = `${RESOLVED_CSS_PREFIX}mod-${encodeURIComponent(cleanId)}.css`;
+        const prevCss = cssChunks.get(modCssId);
+        const nextCss = result.css;
+        cssChunks.set(modCssId, nextCss);
+        if (server && prevCss !== undefined && prevCss !== nextCss) {
+          const cssMod = server.moduleGraph.getModuleById(modCssId);
+          if (cssMod) server.moduleGraph.invalidateModule(cssMod);
+        }
+        if (nextCss) {
+          trailer += `import ${JSON.stringify(modCssId)};\n`;
+        }
+      } else {
+        let deltaCss = '';
+        for (const [cls, body] of result.rules) {
+          if (!emittedKeys.has(cls)) {
+            emittedKeys.add(cls);
+            deltaCss += formatAtomicRule(cls, body);
+          }
+        }
+        if (deltaCss) {
+          const chunkId = `${RESOLVED_CSS_PREFIX}chunk-${chunkSeq++}.css`;
+          cssChunks.set(chunkId, deltaCss);
+          trailer += `import ${JSON.stringify(chunkId)};\n`;
         }
       }
 
-      let trailer = '';
-      if (deltaCss) {
-        const chunkId = `${RESOLVED_CSS_PREFIX}chunk-${chunkSeq++}.css`;
-        cssChunks.set(chunkId, deltaCss);
-        trailer += `\nimport ${JSON.stringify(chunkId)};\n`;
-      }
       if (needsHmr) {
         trailer += buildModelHmrRelay(modelBindings, isMountEntry);
       }

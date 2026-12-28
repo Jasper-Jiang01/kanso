@@ -75,4 +75,42 @@ export function KanbanColumn() {
     // `localDraft` is function-scoped and MUST NOT be referenced at module top-level in `__km`!
     expect(out.code).not.toContain('__km');
   });
+
+  it('retains full per-module atomic CSS across repeated serve-mode HMR re-transforms without orphaning shared rules', () => {
+    const plugin = kansoPlugin();
+    (plugin.configResolved as Function)({ command: 'serve' });
+
+    const fileA1 = `
+import { Row, Text } from '@kanso/core';
+export const Header = () => Row({ gap: 16 }, Text('Logo'));
+`;
+    const fileB = `
+import { Row, Text } from '@kanso/core';
+export const Footer = () => Row({ gap: 16 }, Text('Copyright'));
+`;
+    const fileA2 = `
+import { Row, Text } from '@kanso/core';
+export const Header = () => Row({ gap: 24 }, Text('Logo Updated'));
+`;
+
+    const outA1 = (plugin.transform as Function).call({ warn: () => {} }, fileA1, '/app/src/header.ts');
+    const outB = (plugin.transform as Function).call({ warn: () => {} }, fileB, '/app/src/footer.ts');
+    // Re-transforming header.ts after an edit MUST keep `_row` and `_text` intact in its virtual CSS module!
+    const outA2 = (plugin.transform as Function).call({ warn: () => {} }, fileA2, '/app/src/header.ts');
+
+    const extractImports = (js: string): string[] =>
+      Array.from(js.matchAll(/import\s+"([^"]*kanso-css:[^"]+)";/g), (m) =>
+        JSON.parse(`"${m[1]}"`)
+      );
+
+    const activeCssIds = new Set([...extractImports(outA2.code), ...extractImports(outB.code)]);
+    const combinedCss = Array.from(activeCssIds)
+      .map((id) => (plugin.load as Function)(id) ?? '')
+      .join('\n');
+
+    expect(combinedCss).toContain(':where(._row){display:flex;flex-direction:row}');
+    expect(combinedCss).toContain('._g_24px{gap:24px}');
+    expect(combinedCss).toContain('._g_16px{gap:16px}');
+    expect(combinedCss).toContain('box-sizing:border-box');
+  });
 });

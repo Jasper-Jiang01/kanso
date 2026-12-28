@@ -237,6 +237,16 @@ export class SSRElement extends SSRNode {
     return this.childNodes.map((c) => (c instanceof SSRText ? c.data : (c as SSRElement).textContent ?? '')).join('');
   }
 
+  set innerHTML(html: string) {
+    this.replaceChildren();
+    if (html) {
+      for (const c of parseTemplateHtml(html).childNodes) this.appendChild(c);
+    }
+  }
+  get innerHTML(): string {
+    return this.childNodes.map((c) => c.toHtml()).join('');
+  }
+
   setAttribute(name: string, val: string): void {
     if (name === 'class') {
       this.className = val;

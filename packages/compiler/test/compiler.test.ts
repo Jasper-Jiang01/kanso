@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { transformSync } from 'esbuild';
-import { compileKanso, AtomicCssSheet } from '../src/index';
+import { compileKanso, extractModuleConstants, AtomicCssSheet } from '../src/index';
 import { compileKansoBrowser } from '../src/browser';
 import * as runtime from '../../core/src/runtime';
 import { flushSync } from '../../core/src/signal';
@@ -133,7 +133,7 @@ export const FormView = view({} as any, (m: any) =>
         Checkbox().checked(() => m.ok)
       ),
       Button('提交').type('submit').hover({ translateY: -1, opacity: 0.95 }),
-      Text('StaticCheck').pad(m.unwrappedPad)
+      Text('StaticCheck').sticky(m.unwrappedTop)
     )
 );
 `;
@@ -147,9 +147,9 @@ export const FormView = view({} as any, (m: any) =>
     expect(res.css).toContain('@media(min-width:768px)');
     expect(res.css).toContain(':hover{');
 
-    // Verify compile-time reactivity lint warning caught unwrapped `m.unwrappedPad` on static-only modifier
+    // Verify compile-time reactivity lint warning caught unwrapped `m.unwrappedTop` on static-only modifier
     expect(res.warnings.length).toBe(1);
-    expect(res.warnings[0].message).toContain('m.unwrappedPad');
+    expect(res.warnings[0].message).toContain('m.unwrappedTop');
     expect(res.warnings[0].line).toBe(13);
   });
 
@@ -249,10 +249,10 @@ export function makeCleanView(m: any) {
     const source = `
 import { Row, Image, Text } from '@kanso/core';
 
-export const Gallery = (items: Array<{ src: string; title: string }>, dynPad: number) =>
+export const Gallery = (items: Array<{ src: string; title: string }>, dynTag: string) =>
   Row({ gap: 8 }).children(
     ...items.map((it) => Image(it.src).width(80).alt(it.title)),
-    Text('Fallback').pad(dynPad).bold()
+    Text('Fallback').as(dynTag).bold()
   );
 `;
 
@@ -261,8 +261,8 @@ export const Gallery = (items: Array<{ src: string; title: string }>, dynPad: nu
     // SpreadElement argument unwrapped cleanly (no `_mount(t, ...items.map)`!)
     expect(res.code).not.toContain(', ...items.map');
     expect(res.code).toContain('_attr(');
-    // Fallback chain `Text('Fallback').pad(dynPad).bold()` kept intact without lowering partial prefix!
-    expect(res.code).toContain("Text('Fallback').pad(dynPad).bold()");
+    // Fallback chain `Text('Fallback').as(dynTag).bold()` kept intact without lowering partial prefix!
+    expect(res.code).toContain("Text('Fallback').as(dynTag).bold()");
   });
 
   it('pre-resolves _walk pointers before _mount mutations so sibling slots never shift', () => {
@@ -563,5 +563,91 @@ export const CommercialCard = (m: any) =>
     expect(res.css).toContain('transition:transform .4s ease');
     expect(res.css).toContain('.k-group:hover ._gh_');
     expect(res.css).toContain('box-shadow:0 16px 40px rgba(0,0,0,.12)');
+  });
+
+  it('lowers dynamic .width()/.height()/.pad()/.size() expressions to _style() without bailing out to runtime ViewBuilder', () => {
+    const source = `
+import { Box, Image, Stack } from '@kanso/core';
+
+export const DynamicCard = (card: { img: string; w: number; h: number; pad: number }) =>
+  Stack(
+    Image(card.img).width(card.w).height(card.h),
+    Box().pad(card.pad)
+  ).height(card.h);
+`;
+    const res = compileKanso(source, 'dynamic-dims.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.code).not.toContain('Stack(');
+    expect(res.code).not.toContain('Image(');
+    expect(res.code).not.toContain('Box(');
+    expect(res.code).toContain('_style(');
+  });
+
+  it('folds intra-module and cross-module static constants (including Svg dictionaries & keyframes) and lowers Picture() to zero-slot <template> HTML', () => {
+    const dataModuleSrc = `
+const CDN = 'https://cdn.example.com';
+export const BRAND_SVGS = {
+  logo: '<svg viewBox="0 0 100 24"><path d="M0 0h100v24H0z"/></svg>',
+} as const;
+export const HERO_MEDIA = {
+  desktop: \`\${CDN}/hero-pc.jpg\`,
+  mobile: \`\${CDN}/hero-mb.jpg\`,
+  avif: \`\${CDN}/hero.avif\`,
+  alt: 'vivo S70 Series',
+  height: 698,
+} as const;
+`;
+    const exportedConsts = extractModuleConstants(dataModuleSrc, 'brand-data.ts');
+    expect(exportedConsts.HERO_MEDIA).toEqual({
+      desktop: 'https://cdn.example.com/hero-pc.jpg',
+      mobile: 'https://cdn.example.com/hero-mb.jpg',
+      avif: 'https://cdn.example.com/hero.avif',
+      alt: 'vivo S70 Series',
+      height: 698,
+    });
+
+    const viewModuleSrc = `
+import { Column, Picture, Svg, keyframes } from '@kanso/core';
+import { BRAND_SVGS, HERO_MEDIA } from './brand-data.js';
+
+const floatAnim = keyframes('heroFloat', {
+  from: { opacity: 0.8 },
+  to: { opacity: 1 },
+});
+
+export const HeroBanner = () =>
+  Column(
+    Svg(BRAND_SVGS.logo).animate(\`\${floatAnim} 1.6s ease-in-out infinite\`),
+    Picture(HERO_MEDIA.desktop, {
+      mobile: HERO_MEDIA.mobile,
+      avif: HERO_MEDIA.avif,
+    })
+      .alt(HERO_MEDIA.alt)
+      .loading('lazy')
+      .fit('cover')
+      .fullWidth()
+      .height(HERO_MEDIA.height)
+  );
+`;
+
+    const res = compileKanso(viewModuleSrc, 'hero-view.ts', undefined, {
+      resolveImportedConsts: (spec) => (spec === './brand-data.js' ? exportedConsts : null),
+    });
+
+    expect(res.transformed).toBe(true);
+    expect(res.warnings).toEqual([]);
+    // 100% static evaporation: zero dynamic slots, zero _walk, zero createEffect, zero _attr!
+    expect(res.stats.dynamicSlotsBound).toBe(0);
+    expect(res.code).not.toContain('createEffect');
+    expect(res.code).not.toContain('_attr(');
+    expect(res.code).not.toContain('_style(');
+    expect(res.code).toContain('<svg viewBox=\\"0 0 100 24\\">');
+    expect(res.code).toContain('<picture class=\\"_pic');
+    expect(res.code).toContain('media=\\"(max-width: 767px)\\" srcset=\\"https://cdn.example.com/hero-mb.jpg\\"');
+    expect(res.code).toContain('type=\\"image/avif\\" srcset=\\"https://cdn.example.com/hero.avif\\"');
+    expect(res.code).toContain('<img src=\\"https://cdn.example.com/hero-pc.jpg\\" alt=\\"vivo S70 Series\\" loading=\\"lazy\\">');
+    expect(res.css).toContain('animation:heroFloat 1.6s ease-in-out infinite');
+    expect(res.css).toContain('object-fit:cover');
+    expect(res.css).toContain('height:698px');
   });
 });

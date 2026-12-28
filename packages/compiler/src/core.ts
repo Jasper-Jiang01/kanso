@@ -37,6 +37,12 @@ interface AstNode {
   [key: string]: any;
 }
 
+export type StaticConstValue =
+  | string
+  | number
+  | boolean
+  | { readonly [key: string]: StaticConstValue };
+
 interface PrimitiveMeta {
   tag: string;
   baseClass?: string;
@@ -47,6 +53,7 @@ interface PrimitiveMeta {
   hasSrcArg?: boolean;
   isOption?: boolean;
   isSvg?: boolean;
+  isPicture?: boolean;
 }
 
 const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
@@ -66,12 +73,13 @@ const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
   Option: { tag: 'option', isOption: true },
   Checkbox: { tag: 'input', baseClass: '_checkbox', defaultType: 'checkbox', void: true },
   Image: { tag: 'img', baseClass: '_img', void: true, hasSrcArg: true },
+  Picture: { tag: 'picture', baseClass: '_pic', isPicture: true },
   Svg: { tag: 'span', baseClass: '_svg', isSvg: true },
   Divider: { tag: 'hr', baseClass: '_hr', void: true },
   Spacer: { tag: 'div', baseClass: '_grow' },
 };
 
-const VOID_TAGS = new Set(['input', 'img', 'hr', 'br']);
+const VOID_TAGS = new Set(['input', 'img', 'hr', 'br', 'source']);
 
 const LAYOUT_OPT_KEYS = new Set(['gap', 'pad', 'align', 'justify', 'wrap', 'cols']);
 
@@ -152,9 +160,52 @@ function findDirectParamMemberRead(
   return null;
 }
 
+let activeConstMap: Map<string, StaticConstValue> | null = null;
+let activeShadowed: Set<string> | null = null;
+
+function unwrapTsExpr(node: AstNode | null | undefined): AstNode | null | undefined {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === 'TSAsExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSTypeAssertion' ||
+      cur.type === 'ParenthesizedExpression')
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function lookupConstValue(node: AstNode | null | undefined): StaticConstValue | undefined {
+  const n = unwrapTsExpr(node);
+  if (!n || !activeConstMap) return undefined;
+  if (n.type === 'Identifier') {
+    if (activeShadowed?.has(n.name)) return undefined;
+    return activeConstMap.get(n.name);
+  }
+  if (n.type === 'MemberExpression') {
+    const parent = lookupConstValue(n.object);
+    if (!parent || typeof parent !== 'object') return undefined;
+    let propKey: string | null = null;
+    if (!n.computed) {
+      propKey = n.property?.name ?? null;
+    } else {
+      const kLit = getStaticLiteral(n.property);
+      if (kLit.ok) propKey = String(kLit.value);
+    }
+    if (propKey !== null && Object.prototype.hasOwnProperty.call(parent, propKey)) {
+      return parent[propKey];
+    }
+  }
+  return undefined;
+}
+
 function getStaticLiteral(
-  node: AstNode | null | undefined
+  rawNode: AstNode | null | undefined
 ): { ok: true; value: string | number | boolean } | { ok: false } {
+  const node = unwrapTsExpr(rawNode);
   if (!node) return { ok: false };
   if (node.type === 'StringLiteral' || node.type === 'Literal') {
     if (
@@ -168,27 +219,51 @@ function getStaticLiteral(
   if (node.type === 'NumericLiteral' || node.type === 'BooleanLiteral') {
     return { ok: true, value: node.value };
   }
-  if (
-    node.type === 'UnaryExpression' &&
-    node.operator === '-' &&
-    node.argument &&
-    (node.argument.type === 'NumericLiteral' ||
-      (node.argument.type === 'Literal' && typeof node.argument.value === 'number'))
-  ) {
-    return { ok: true, value: -node.argument.value };
+  if (node.type === 'UnaryExpression' && node.operator === '-' && node.argument) {
+    const inner = getStaticLiteral(node.argument);
+    if (inner.ok && typeof inner.value === 'number') {
+      return { ok: true, value: -inner.value };
+    }
   }
+  if (node.type === 'TemplateLiteral' && Array.isArray(node.quasis)) {
+    const exprs: AstNode[] = node.expressions ?? [];
+    let out = '';
+    for (let i = 0; i < node.quasis.length; i++) {
+      out += node.quasis[i].value?.cooked ?? node.quasis[i].value?.raw ?? '';
+      if (i < exprs.length) {
+        const sub = getStaticLiteral(exprs[i]);
+        if (!sub.ok) return { ok: false };
+        out += String(sub.value);
+      }
+    }
+    return { ok: true, value: out };
+  }
+  const resolved = lookupConstValue(node);
   if (
-    node.type === 'TemplateLiteral' &&
-    node.expressions?.length === 0 &&
-    node.quasis?.length === 1
+    typeof resolved === 'string' ||
+    typeof resolved === 'number' ||
+    typeof resolved === 'boolean'
   ) {
-    return { ok: true, value: node.quasis[0].value.cooked ?? node.quasis[0].value.raw };
+    return { ok: true, value: resolved };
   }
   return { ok: false };
 }
 
-function parseStaticObject(node: AstNode | undefined): Record<string, string | number | boolean> | null {
-  if (!node || node.type !== 'ObjectExpression') return null;
+function parseStaticObject(rawNode: AstNode | undefined): Record<string, string | number | boolean> | null {
+  const node = unwrapTsExpr(rawNode);
+  if (!node) return null;
+  if (node.type !== 'ObjectExpression') {
+    const resolved = lookupConstValue(node);
+    if (resolved && typeof resolved === 'object') {
+      const out: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(resolved)) {
+        if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return null;
+        out[k] = v;
+      }
+      return out;
+    }
+    return null;
+  }
   const out: Record<string, string | number | boolean> = {};
   for (const prop of node.properties ?? []) {
     if (prop.type !== 'Property' || prop.computed) return null;
@@ -199,6 +274,149 @@ function parseStaticObject(node: AstNode | undefined): Record<string, string | n
     out[key] = lit.value;
   }
   return out;
+}
+
+function extractStaticConstNode(rawNode: AstNode | null | undefined): StaticConstValue | undefined {
+  const node = unwrapTsExpr(rawNode);
+  if (!node) return undefined;
+  const lit = getStaticLiteral(node);
+  if (lit.ok) return lit.value;
+  if (node.type === 'Identifier' || node.type === 'MemberExpression') {
+    return lookupConstValue(node);
+  }
+  if (node.type === 'ObjectExpression') {
+    const out: Record<string, StaticConstValue> = {};
+    let count = 0;
+    for (const prop of node.properties ?? []) {
+      if (prop.type !== 'Property' || prop.computed) continue;
+      const key = prop.key?.name ?? prop.key?.value;
+      if (!key) continue;
+      const val = extractStaticConstNode(prop.value);
+      if (val !== undefined) {
+        out[String(key)] = val;
+        count++;
+      }
+    }
+    return count > 0 ? out : undefined;
+  }
+  return undefined;
+}
+
+function collectPatternBindings(pat: AstNode | null | undefined, out: Set<string>): void {
+  if (!pat || typeof pat !== 'object') return;
+  if (pat.type === 'Identifier' && pat.name) {
+    out.add(pat.name);
+    return;
+  }
+  if (pat.type === 'AssignmentPattern') {
+    collectPatternBindings(pat.left, out);
+  } else if (pat.type === 'RestElement') {
+    collectPatternBindings(pat.argument, out);
+  } else if (pat.type === 'ArrayPattern') {
+    for (const el of pat.elements ?? []) collectPatternBindings(el, out);
+  } else if (pat.type === 'ObjectPattern') {
+    for (const p of pat.properties ?? []) {
+      collectPatternBindings(p.type === 'RestElement' ? p.argument : p.value, out);
+    }
+  }
+}
+
+function collectMutatedAndShadowed(
+  program: AstNode
+): { mutated: Set<string>; shadowed: Set<string> } {
+  const mutated = new Set<string>();
+  const shadowed = new Set<string>();
+
+  const markMutatedRoot = (target: AstNode | null | undefined) => {
+    let cur = unwrapTsExpr(target);
+    while (cur?.type === 'MemberExpression') cur = unwrapTsExpr(cur.object);
+    if (cur?.type === 'Identifier' && cur.name) mutated.add(cur.name);
+  };
+
+  const walk = (n: AstNode | AstNode[] | null | undefined, depth: number) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) {
+      for (const item of n) walk(item, depth);
+      return;
+    }
+    if (n.type === 'AssignmentExpression') markMutatedRoot(n.left);
+    if (n.type === 'UpdateExpression') markMutatedRoot(n.argument);
+
+    if (
+      n.type === 'FunctionDeclaration' ||
+      n.type === 'FunctionExpression' ||
+      n.type === 'ArrowFunctionExpression'
+    ) {
+      if (depth > 0 && n.id?.type === 'Identifier') shadowed.add(n.id.name);
+      for (const p of n.params ?? []) collectPatternBindings(p, shadowed);
+      walk(n.body, depth + 1);
+      return;
+    }
+    if (n.type === 'CatchClause') {
+      collectPatternBindings(n.param, shadowed);
+      walk(n.body, depth + 1);
+      return;
+    }
+    if (n.type === 'VariableDeclaration' && depth > 0) {
+      for (const d of n.declarations ?? []) collectPatternBindings(d.id, shadowed);
+    }
+
+    for (const k of Object.keys(n)) {
+      if (k === 'start' || k === 'end' || k === 'type') continue;
+      const val = n[k];
+      if (val && typeof val === 'object') walk(val, depth);
+    }
+  };
+
+  walk(program.body ?? [], 0);
+  return { mutated, shadowed };
+}
+
+export function extractModuleConstantsCore(
+  code: string,
+  id: string,
+  parseFn: AstParserFn
+): Record<string, StaticConstValue> {
+  const parsed = parseFn(id, code);
+  if (parsed.errors.length > 0) return {};
+  const program = parsed.program as AstNode;
+  const { mutated } = collectMutatedAndShadowed(program);
+  const localMap = new Map<string, StaticConstValue>();
+  const exported: Record<string, StaticConstValue> = {};
+
+  const prevMap = activeConstMap;
+  const prevShadow = activeShadowed;
+  activeConstMap = localMap;
+  activeShadowed = null;
+  try {
+    for (const stmt of program.body ?? []) {
+      const isExport = stmt.type === 'ExportNamedDeclaration';
+      const decl = isExport ? stmt.declaration : stmt;
+      if (decl?.type === 'VariableDeclaration' && decl.kind === 'const') {
+        for (const d of decl.declarations ?? []) {
+          if (d.id?.type === 'Identifier' && !mutated.has(d.id.name)) {
+            const val = extractStaticConstNode(d.init);
+            if (val !== undefined) {
+              localMap.set(d.id.name, val);
+              if (isExport) exported[d.id.name] = val;
+            }
+          }
+        }
+      } else if (isExport && !stmt.source && Array.isArray(stmt.specifiers)) {
+        for (const sp of stmt.specifiers) {
+          const localName = sp.local?.name ?? sp.local?.value;
+          const exportedName = sp.exported?.name ?? sp.exported?.value;
+          if (localName && exportedName && localMap.has(localName)) {
+            exported[exportedName] = localMap.get(localName)!;
+          }
+        }
+      }
+    }
+  } finally {
+    activeConstMap = prevMap;
+    activeShadowed = prevShadow;
+  }
+  return exported;
 }
 
 function isFnExpr(node: AstNode | null | undefined): boolean {
@@ -256,6 +474,10 @@ interface Binding {
 
 export interface CompileOptions {
   devSourceLoc?: boolean;
+  resolveImportedConsts?: (
+    importSource: string,
+    importerId: string
+  ) => Record<string, StaticConstValue> | null | undefined;
 }
 
 interface LowerCtx {
@@ -330,6 +552,8 @@ function lowerElement(
   const childNodesHtml: string[] = [];
   let childIndex = 0;
   let dynamicVariantGetter: string | null = null;
+  let pictureImgIndex: number | null = null;
+  const pictureImgAttrs = new Map<string, string>();
 
   const bindTextArg = (arg: AstNode) => {
     const lit = getStaticLiteral(arg);
@@ -427,6 +651,129 @@ function lowerElement(
       ctx.stats.dynamicSlotsBound++;
     }
     bindTextArg(labelArg);
+  } else if (meta.isPicture) {
+    const srcArg = chain.rootArgs[0];
+    if (!srcArg) return null;
+    const optsArg = unwrapTsExpr(chain.rootArgs[1]);
+    const sourceItems: Array<{
+      media?: string;
+      type?: string;
+      sizes?: string;
+      srcsetNode?: AstNode;
+      srcsetStatic?: string;
+    }> = [];
+
+    if (optsArg) {
+      if (optsArg.type === 'ObjectExpression') {
+        const namedProps = new Map<string, AstNode>();
+        for (const p of optsArg.properties ?? []) {
+          if (p.type !== 'Property' || p.computed) return null;
+          const k = String(p.key?.name ?? p.key?.value ?? '');
+          if (!k) return null;
+          namedProps.set(k, p.value);
+        }
+        const pushShorthand = (key: string, extra: { media?: string; type?: string }) => {
+          const n = namedProps.get(key);
+          if (!n) return;
+          sourceItems.push({ ...extra, srcsetNode: n });
+        };
+        pushShorthand('dark', { media: '(prefers-color-scheme: dark)' });
+        pushShorthand('mobile', { media: '(max-width: 767px)' });
+        pushShorthand('tablet', { media: '(max-width: 1023px)' });
+        pushShorthand('avif', { type: 'image/avif' });
+        pushShorthand('webp', { type: 'image/webp' });
+
+        const rawSources = unwrapTsExpr(namedProps.get('sources'));
+        if (rawSources) {
+          if (rawSources.type !== 'ArrayExpression') return null;
+          for (const el of rawSources.elements ?? []) {
+            const elObj = unwrapTsExpr(el);
+            if (!elObj || elObj.type !== 'ObjectExpression') return null;
+            let media: string | undefined;
+            let type: string | undefined;
+            let sizes: string | undefined;
+            let srcsetNode: AstNode | undefined;
+            for (const sp of elObj.properties ?? []) {
+              if (sp.type !== 'Property' || sp.computed) return null;
+              const sk = String(sp.key?.name ?? sp.key?.value ?? '');
+              if (sk === 'srcset') {
+                srcsetNode = sp.value;
+              } else if (sk === 'media' || sk === 'type' || sk === 'sizes') {
+                const sLit = getStaticLiteral(sp.value);
+                if (!sLit.ok) return null;
+                if (sk === 'media') media = String(sLit.value);
+                if (sk === 'type') type = String(sLit.value);
+                if (sk === 'sizes') sizes = String(sLit.value);
+              } else {
+                return null;
+              }
+            }
+            if (!srcsetNode) return null;
+            sourceItems.push({ media, type, sizes, srcsetNode });
+          }
+        }
+      } else {
+        const resolvedObj = lookupConstValue(optsArg);
+        if (!resolvedObj || typeof resolvedObj !== 'object') return null;
+        if (typeof resolvedObj.dark === 'string')
+          sourceItems.push({ media: '(prefers-color-scheme: dark)', srcsetStatic: resolvedObj.dark });
+        if (typeof resolvedObj.mobile === 'string')
+          sourceItems.push({ media: '(max-width: 767px)', srcsetStatic: resolvedObj.mobile });
+        if (typeof resolvedObj.tablet === 'string')
+          sourceItems.push({ media: '(max-width: 1023px)', srcsetStatic: resolvedObj.tablet });
+        if (typeof resolvedObj.avif === 'string')
+          sourceItems.push({ type: 'image/avif', srcsetStatic: resolvedObj.avif });
+        if (typeof resolvedObj.webp === 'string')
+          sourceItems.push({ type: 'image/webp', srcsetStatic: resolvedObj.webp });
+      }
+    }
+
+    for (const item of sourceItems) {
+      let sAttrs = '';
+      if (item.media) sAttrs += ` media="${escapeAttr(item.media)}"`;
+      if (item.type) sAttrs += ` type="${escapeAttr(item.type)}"`;
+      if (item.sizes) sAttrs += ` sizes="${escapeAttr(item.sizes)}"`;
+      if (item.srcsetStatic !== undefined) {
+        sAttrs += ` srcset="${escapeAttr(item.srcsetStatic)}"`;
+      } else if (item.srcsetNode) {
+        const ssLit = getStaticLiteral(item.srcsetNode);
+        if (ssLit.ok) {
+          sAttrs += ` srcset="${escapeAttr(String(ssLit.value))}"`;
+        } else {
+          const srcNode = item.srcsetNode;
+          const sourcePath = [...path, childIndex];
+          ctx.helperImports.add('_attr');
+          const exprSrc = isFnExpr(srcNode)
+            ? ctx.source.slice(srcNode.start, srcNode.end)
+            : `() => (${ctx.source.slice(srcNode.start, srcNode.end)})`;
+          bindings.push({
+            path: sourcePath,
+            code: (t) => `_attr(${t}, "srcset", ${exprSrc});`,
+          });
+          ctx.stats.dynamicSlotsBound++;
+        }
+      }
+      childNodesHtml.push(`<source${sAttrs}>`);
+      childIndex++;
+    }
+
+    pictureImgIndex = childIndex++;
+    childNodesHtml.push('');
+    const sLit = getStaticLiteral(srcArg);
+    if (sLit.ok) {
+      pictureImgAttrs.set('src', String(sLit.value));
+    } else {
+      const imgPath = [...path, pictureImgIndex];
+      ctx.helperImports.add('_attr');
+      const exprSrc = isFnExpr(srcArg)
+        ? ctx.source.slice(srcArg.start, srcArg.end)
+        : `() => (${ctx.source.slice(srcArg.start, srcArg.end)})`;
+      bindings.push({
+        path: imgPath,
+        code: (t) => `_attr(${t}, "src", ${exprSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+    }
   } else if (meta.isSvg && chain.rootArgs[0]) {
     const arg = chain.rootArgs[0];
     const lit = getStaticLiteral(arg);
@@ -842,16 +1189,29 @@ function lowerElement(
         step.name === 'disabled' ||
         step.name === 'checked' ||
         step.name === 'alt' ||
+        step.name === 'srcset' ||
+        step.name === 'sizes' ||
+        step.name === 'loading' ||
+        step.name === 'decoding' ||
         step.name === 'placeholder' ||
         step.name === 'id') &&
       a0
     ) {
+      const isPicImgAttr =
+        pictureImgIndex !== null &&
+        (step.name === 'alt' ||
+          step.name === 'srcset' ||
+          step.name === 'sizes' ||
+          step.name === 'loading' ||
+          step.name === 'decoding');
+      const targetAttrs = isPicImgAttr ? pictureImgAttrs : attrs;
+      const targetPath = isPicImgAttr ? [...path, pictureImgIndex!] : path;
       const lit = getStaticLiteral(a0);
       if (lit.ok) {
         if (step.name === 'disabled' || step.name === 'checked') {
-          if (lit.value) attrs.set(step.name, '');
+          if (lit.value) targetAttrs.set(step.name, '');
         } else {
-          attrs.set(step.name, String(lit.value));
+          targetAttrs.set(step.name, String(lit.value));
         }
       } else {
         ctx.helperImports.add('_attr');
@@ -859,7 +1219,7 @@ function lowerElement(
           ? ctx.source.slice(a0.start, a0.end)
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
-          path,
+          path: targetPath,
           code: (t) => `_attr(${t}, "${step.name}", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
@@ -1020,6 +1380,88 @@ function lowerElement(
       continue;
     }
 
+    if (
+      (step.name === 'gap' ||
+        step.name === 'pad' ||
+        step.name === 'padX' ||
+        step.name === 'padY' ||
+        step.name === 'width' ||
+        step.name === 'height' ||
+        step.name === 'maxWidth' ||
+        step.name === 'maxHeight' ||
+        step.name === 'size' ||
+        step.name === 'radius' ||
+        step.name === 'font') &&
+      a0
+    ) {
+      const sLit = getStaticLiteral(a0);
+      if (sLit.ok) {
+        const val = sLit.value as number | string;
+        switch (step.name) {
+          case 'gap':
+            classes.add(ctx.sheet.gap(val));
+            break;
+          case 'pad':
+            classes.add(ctx.sheet.pad(val));
+            break;
+          case 'padX':
+            classes.add(ctx.sheet.padX(val));
+            break;
+          case 'padY':
+            classes.add(ctx.sheet.padY(val));
+            break;
+          case 'width':
+            classes.add(ctx.sheet.width(val));
+            break;
+          case 'height':
+            classes.add(ctx.sheet.height(val));
+            break;
+          case 'maxWidth':
+            classes.add(ctx.sheet.maxWidth(val));
+            break;
+          case 'maxHeight':
+            classes.add(ctx.sheet.maxHeight(val));
+            break;
+          case 'size':
+            classes.add(ctx.sheet.size(val));
+            break;
+          case 'radius':
+            classes.add(ctx.sheet.radius(val));
+            break;
+          case 'font':
+            classes.add(ctx.sheet.font(val));
+            break;
+        }
+      } else {
+        ctx.helperImports.add('_style');
+        const rawExpr = isFnExpr(a0)
+          ? `(${ctx.source.slice(a0.start, a0.end)})()`
+          : `(${ctx.source.slice(a0.start, a0.end)})`;
+        const sizeGetter = `() => { const _v = ${rawExpr}; return typeof _v === "number" ? _v + "px" : String(_v); }`;
+        const propMap: Record<string, string[]> = {
+          gap: ['gap'],
+          pad: ['padding'],
+          padX: ['paddingLeft', 'paddingRight'],
+          padY: ['paddingTop', 'paddingBottom'],
+          width: ['width'],
+          height: ['height'],
+          maxWidth: ['maxWidth'],
+          maxHeight: ['maxHeight'],
+          size: ['width', 'height'],
+          radius: ['borderRadius'],
+          font: ['fontSize'],
+        };
+        for (const cssProp of propMap[step.name]) {
+          bindings.push({
+            path,
+            code: (t) => `_style(${t}, "${cssProp}", ${sizeGetter});`,
+          });
+          ctx.stats.dynamicSlotsBound++;
+        }
+      }
+      continue;
+    }
+
     // Static-only modifiers
     const lit = getStaticLiteral(a0);
     if (a0 && !lit.ok) {
@@ -1092,6 +1534,10 @@ function lowerElement(
         classes.add(ctx.sheet.transition(tv));
         break;
       }
+      case 'fit':
+        if (!lit.ok) return null;
+        classes.add(ctx.sheet.fit(String(lit.value)));
+        break;
       case 'unstyled':
         classes.delete('_btn');
         classes.delete('k-btn');
@@ -1278,6 +1724,14 @@ function lowerElement(
     attrStr += v === '' ? ` ${k}` : ` ${k}="${escapeAttr(v)}"`;
   }
 
+  if (pictureImgIndex !== null) {
+    let imgAttrStr = '';
+    for (const [k, v] of pictureImgAttrs) {
+      imgAttrStr += v === '' ? ` ${k}` : ` ${k}="${escapeAttr(v)}"`;
+    }
+    childNodesHtml[pictureImgIndex] = `<img${imgAttrStr}>`;
+  }
+
   ctx.stats.staticNodesEvaporated++;
 
   const isVoid = meta.void || VOID_TAGS.has(tag);
@@ -1444,6 +1898,108 @@ export function compileKansoCore(
   const inlineableViews = new Map<string, AstNode>();
   const fileLabel = id.replace(/^.*\/src\//, 'src/').split('/').slice(-2).join('/');
   const devSourceLoc = Boolean(options?.devSourceLoc);
+
+  // Build intra-module + cross-module immutable constant map for AOT constant folding!
+  const programNode = parsed.program as AstNode;
+  const { mutated, shadowed } = collectMutatedAndShadowed(programNode);
+  const constMap = new Map<string, StaticConstValue>();
+
+  if (options?.resolveImportedConsts) {
+    for (const stmt of programNode.body ?? []) {
+      if (stmt.type !== 'ImportDeclaration') continue;
+      const srcSpec = stmt.source?.value;
+      if (typeof srcSpec !== 'string' || srcSpec === '@kanso/core' || srcSpec.startsWith('@kanso/')) {
+        continue;
+      }
+      const specs: AstNode[] = stmt.specifiers ?? [];
+      if (specs.length === 0) continue;
+      const importedConsts = options.resolveImportedConsts(srcSpec, id);
+      if (!importedConsts) continue;
+      for (const sp of specs) {
+        if (sp.type === 'ImportSpecifier') {
+          const impName = sp.imported?.name ?? sp.imported?.value;
+          const locName = sp.local?.name;
+          if (
+            impName &&
+            locName &&
+            !mutated.has(locName) &&
+            Object.prototype.hasOwnProperty.call(importedConsts, impName)
+          ) {
+            constMap.set(locName, importedConsts[impName]);
+          }
+        } else if (sp.type === 'ImportNamespaceSpecifier' && sp.local?.name && !mutated.has(sp.local.name)) {
+          constMap.set(sp.local.name, importedConsts);
+        }
+      }
+    }
+  }
+
+  const prevConstMap = activeConstMap;
+  const prevShadowed = activeShadowed;
+  activeConstMap = constMap;
+  activeShadowed = null;
+  try {
+    for (const stmt of programNode.body ?? []) {
+      const decl = stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt;
+      if (decl?.type === 'VariableDeclaration' && decl.kind === 'const') {
+        for (const d of decl.declarations ?? []) {
+          if (d.id?.type !== 'Identifier' || mutated.has(d.id.name)) continue;
+          const initExpr = unwrapTsExpr(d.init);
+          // Also fold static `const bob = keyframes('bobName', { ... })` so `.animate(\`${bob} 1s\`)` evaporates!
+          if (
+            initExpr?.type === 'CallExpression' &&
+            initExpr.callee?.type === 'Identifier' &&
+            keyframesAliases.has(initExpr.callee.name)
+          ) {
+            const kArgs: AstNode[] = initExpr.arguments ?? [];
+            let kfName: string | null = null;
+            const stepsNode = unwrapTsExpr(kArgs.length >= 2 ? kArgs[1] : kArgs[0]);
+            if (kArgs.length >= 2) {
+              const nLit = getStaticLiteral(kArgs[0]);
+              if (nLit.ok) kfName = String(nLit.value);
+            }
+            if (stepsNode?.type === 'ObjectExpression') {
+              let framesBody = '';
+              let allStatic = true;
+              for (const stopProp of stepsNode.properties ?? []) {
+                if (stopProp.type !== 'Property' || stopProp.computed) {
+                  allStatic = false;
+                  break;
+                }
+                const stopKey = stopProp.key?.name ?? stopProp.key?.value;
+                const declMap = parseStaticObject(stopProp.value);
+                if (!stopKey || !declMap) {
+                  allStatic = false;
+                  break;
+                }
+                let decls = '';
+                for (const [k, v] of Object.entries(declMap)) {
+                  decls += `${camelToKebabCss(k)}:${formatStaticCssVal(k, v)};`;
+                }
+                framesBody += `${stopKey}{${decls}}`;
+              }
+              if (allStatic && framesBody) {
+                if (!kfName) {
+                  let h = 5381;
+                  for (let i = 0; i < framesBody.length; i++) h = ((h << 5) + h) ^ framesBody.charCodeAt(i);
+                  kfName = `kf_${(h >>> 0).toString(36)}`;
+                }
+                constMap.set(d.id.name, kfName);
+                continue;
+              }
+            }
+          }
+          const val = extractStaticConstNode(initExpr);
+          if (val !== undefined) {
+            constMap.set(d.id.name, val);
+          }
+        }
+      }
+    }
+  } finally {
+    activeConstMap = prevConstMap;
+    activeShadowed = prevShadowed;
+  }
 
   // Discover 0-arg pure spatial helper functions in the same module for static `<template>` fusion!
   const extractPureViewBody = (fnNode: AstNode | null | undefined): AstNode | null => {
@@ -1782,7 +2338,14 @@ export function compileKansoCore(
     }
   };
 
-  visitTop(parsed.program as AstNode);
+  activeConstMap = constMap;
+  activeShadowed = shadowed;
+  try {
+    visitTop(parsed.program as AstNode);
+  } finally {
+    activeConstMap = prevConstMap;
+    activeShadowed = prevShadowed;
+  }
 
   if (
     templates.length === 0 &&

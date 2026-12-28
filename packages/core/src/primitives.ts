@@ -54,6 +54,35 @@ export interface ResponsiveSpec {
   direction?: 'row' | 'column';
 }
 
+export type ImageFitToken = 'cover' | 'contain' | 'fill' | 'none' | 'scale-down';
+
+export interface PictureSourceSpec {
+  srcset: MaybeReactive<string>;
+  media?: string;
+  type?: string;
+  sizes?: string;
+}
+
+export interface PictureOptions {
+  dark?: MaybeReactive<string>;
+  mobile?: MaybeReactive<string>;
+  tablet?: MaybeReactive<string>;
+  avif?: MaybeReactive<string>;
+  webp?: MaybeReactive<string>;
+  sources?: PictureSourceSpec[];
+}
+
+function normalizePictureSources(opts: PictureOptions): PictureSourceSpec[] {
+  const out: PictureSourceSpec[] = [];
+  if (opts.dark !== undefined) out.push({ media: '(prefers-color-scheme: dark)', srcset: opts.dark });
+  if (opts.mobile !== undefined) out.push({ media: '(max-width: 767px)', srcset: opts.mobile });
+  if (opts.tablet !== undefined) out.push({ media: '(max-width: 1023px)', srcset: opts.tablet });
+  if (opts.avif !== undefined) out.push({ type: 'image/avif', srcset: opts.avif });
+  if (opts.webp !== undefined) out.push({ type: 'image/webp', srcset: opts.webp });
+  if (opts.sources) out.push(...opts.sources);
+  return out;
+}
+
 type CssStyleKey = Exclude<
   keyof CSSStyleDeclaration,
   | 'length'
@@ -158,6 +187,7 @@ export class ViewBuilder implements RenderableObject {
   private _children: Renderable[] = [];
   private _src: MaybeReactive<string> | undefined;
   private _rawHtml: MaybeReactive<string> | undefined;
+  private _pictureOpts: PictureOptions | undefined;
 
   constructor(
     tag: string,
@@ -165,7 +195,8 @@ export class ViewBuilder implements RenderableObject {
     opts: LayoutOptions = {},
     content?: MaybeReactive<string | number>,
     src?: MaybeReactive<string>,
-    rawHtml?: MaybeReactive<string>
+    rawHtml?: MaybeReactive<string>,
+    pictureOpts?: PictureOptions
   ) {
     this._tag = tag;
     this._baseClass = baseClass;
@@ -173,41 +204,42 @@ export class ViewBuilder implements RenderableObject {
     this._content = content;
     this._src = src;
     this._rawHtml = rawHtml;
+    this._pictureOpts = pictureOpts;
   }
 
   as(tag: string): this {
     this._tag = tag;
     return this;
   }
-  gap(v: number | string): this {
+  gap(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'gap', val: v });
     return this;
   }
-  pad(v: number | string): this {
+  pad(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'pad', val: v });
     return this;
   }
-  padX(v: number | string): this {
+  padX(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'padX', val: v });
     return this;
   }
-  padY(v: number | string): this {
+  padY(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'padY', val: v });
     return this;
   }
-  width(v: number | string): this {
+  width(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'width', val: v });
     return this;
   }
-  height(v: number | string): this {
+  height(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'height', val: v });
     return this;
   }
-  maxWidth(v: number | string): this {
+  maxWidth(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'maxWidth', val: v });
     return this;
   }
-  maxHeight(v: number | string): this {
+  maxHeight(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'maxHeight', val: v });
     return this;
   }
@@ -215,7 +247,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'scrollY', val: true });
     return this;
   }
-  size(v: number | string): this {
+  size(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'size', val: v });
     return this;
   }
@@ -298,7 +330,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'color', val: v });
     return this;
   }
-  radius(v: number | string): this {
+  radius(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'radius', val: v });
     return this;
   }
@@ -310,7 +342,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'border', val: v });
     return this;
   }
-  font(v: number | string): this {
+  font(v: MaybeReactive<number | string>): this {
     this._mods.push({ kind: 'font', val: v });
     return this;
   }
@@ -507,8 +539,28 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'disabled', val: v });
     return this;
   }
-  alt(v: string): this {
+  alt(v: MaybeReactive<string>): this {
     this._mods.push({ kind: 'alt', val: v });
+    return this;
+  }
+  srcset(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'srcset', val: v });
+    return this;
+  }
+  sizes(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'sizes', val: v });
+    return this;
+  }
+  loading(v: 'lazy' | 'eager'): this {
+    this._mods.push({ kind: 'loading', val: v });
+    return this;
+  }
+  decoding(v: 'async' | 'sync' | 'auto'): this {
+    this._mods.push({ kind: 'decoding', val: v });
+    return this;
+  }
+  fit(v: ImageFitToken): this {
+    this._mods.push({ kind: 'fit', val: v });
     return this;
   }
   aria(name: string, v: MaybeReactive<string>): this {
@@ -613,7 +665,39 @@ export class ViewBuilder implements RenderableObject {
         typeof o.cols === 'number' ? `repeat(${o.cols}, minmax(0, 1fr))` : o.cols;
     }
 
-    if (this._src !== undefined) {
+    let pictureImgEl: HTMLElement | null = null;
+    if (this._pictureOpts !== undefined) {
+      const sources = normalizePictureSources(this._pictureOpts);
+      if (!adopting) {
+        for (const s of sources) {
+          const srcEl = document.createElement('source');
+          if (s.media) srcEl.setAttribute('media', s.media);
+          if (s.type) srcEl.setAttribute('type', s.type);
+          if (s.sizes) srcEl.setAttribute('sizes', s.sizes);
+          if (typeof s.srcset === 'function') _attr(srcEl, 'srcset', s.srcset);
+          else srcEl.setAttribute('srcset', s.srcset);
+          el.appendChild(srcEl);
+        }
+        pictureImgEl = document.createElement('img');
+        el.appendChild(pictureImgEl);
+      } else {
+        const existingSources = Array.from(el.childNodes).filter(
+          (n): n is HTMLElement => n instanceof HTMLElement && n.tagName.toLowerCase() === 'source'
+        );
+        sources.forEach((s, idx) => {
+          const target = existingSources[idx];
+          if (target && typeof s.srcset === 'function') _attr(target, 'srcset', s.srcset);
+        });
+        pictureImgEl =
+          Array.from(el.childNodes).find(
+            (n): n is HTMLElement => n instanceof HTMLElement && n.tagName.toLowerCase() === 'img'
+          ) ?? null;
+      }
+      if (pictureImgEl && this._src !== undefined) {
+        if (typeof this._src === 'function') _attr(pictureImgEl, 'src', this._src);
+        else if (!adopting) pictureImgEl.setAttribute('src', this._src);
+      }
+    } else if (this._src !== undefined) {
       if (typeof this._src === 'function') {
         _attr(el, 'src', this._src);
       } else {
@@ -654,34 +738,55 @@ export class ViewBuilder implements RenderableObject {
       const v = m.val;
       switch (m.kind) {
         case 'gap':
-          el.style.gap = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'gap', () => toCssSize((v as () => number | string)()));
+          else el.style.gap = toCssSize(v as number | string);
           break;
         case 'pad':
-          el.style.padding = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'padding', () => toCssSize((v as () => number | string)()));
+          else el.style.padding = toCssSize(v as number | string);
           break;
         case 'padX':
-          el.style.paddingLeft = el.style.paddingRight = toCssSize(v as number | string);
+          if (typeof v === 'function') {
+            _style(el, 'paddingLeft', () => toCssSize((v as () => number | string)()));
+            _style(el, 'paddingRight', () => toCssSize((v as () => number | string)()));
+          } else {
+            el.style.paddingLeft = el.style.paddingRight = toCssSize(v as number | string);
+          }
           break;
         case 'padY':
-          el.style.paddingTop = el.style.paddingBottom = toCssSize(v as number | string);
+          if (typeof v === 'function') {
+            _style(el, 'paddingTop', () => toCssSize((v as () => number | string)()));
+            _style(el, 'paddingBottom', () => toCssSize((v as () => number | string)()));
+          } else {
+            el.style.paddingTop = el.style.paddingBottom = toCssSize(v as number | string);
+          }
           break;
         case 'width':
-          el.style.width = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'width', () => toCssSize((v as () => number | string)()));
+          else el.style.width = toCssSize(v as number | string);
           break;
         case 'height':
-          el.style.height = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'height', () => toCssSize((v as () => number | string)()));
+          else el.style.height = toCssSize(v as number | string);
           break;
         case 'maxWidth':
-          el.style.maxWidth = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'maxWidth', () => toCssSize((v as () => number | string)()));
+          else el.style.maxWidth = toCssSize(v as number | string);
           break;
         case 'maxHeight':
-          el.style.maxHeight = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'maxHeight', () => toCssSize((v as () => number | string)()));
+          else el.style.maxHeight = toCssSize(v as number | string);
           break;
         case 'scrollY':
           el.style.overflowY = 'auto';
           break;
         case 'size':
-          el.style.width = el.style.height = toCssSize(v as number | string);
+          if (typeof v === 'function') {
+            _style(el, 'width', () => toCssSize((v as () => number | string)()));
+            _style(el, 'height', () => toCssSize((v as () => number | string)()));
+          } else {
+            el.style.width = el.style.height = toCssSize(v as number | string);
+          }
           break;
         case 'grow':
           if (v) el.classList.add('k-grow');
@@ -789,7 +894,8 @@ export class ViewBuilder implements RenderableObject {
           else el.style.color = v as string;
           break;
         case 'radius':
-          el.style.borderRadius = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'borderRadius', () => toCssSize((v as () => number | string)()));
+          else el.style.borderRadius = toCssSize(v as number | string);
           break;
         case 'round':
           if (v === 'full') el.classList.add('k-round-full');
@@ -800,7 +906,8 @@ export class ViewBuilder implements RenderableObject {
           else el.style.border = v as string;
           break;
         case 'font':
-          el.style.fontSize = toCssSize(v as number | string);
+          if (typeof v === 'function') _style(el, 'fontSize', () => toCssSize((v as () => number | string)()));
+          else el.style.fontSize = toCssSize(v as number | string);
           break;
         case 'bold':
           if (v) el.classList.add('k-bold');
@@ -970,7 +1077,17 @@ export class ViewBuilder implements RenderableObject {
           else (el as HTMLButtonElement).disabled = Boolean(v);
           break;
         case 'alt':
-          el.setAttribute('alt', v as string);
+        case 'srcset':
+        case 'sizes':
+        case 'loading':
+        case 'decoding': {
+          const imgTarget = pictureImgEl ?? el;
+          if (typeof v === 'function') _attr(imgTarget, m.kind, v as () => string);
+          else imgTarget.setAttribute(m.kind, v as string);
+          break;
+        }
+        case 'fit':
+          el.style.objectFit = v as string;
           break;
         case 'aria': {
           const [name, val] = v as [string, MaybeReactive<string>];
@@ -1195,6 +1312,8 @@ export const Label = (content?: MaybeReactive<string | number>): ViewBuilder =>
 export const Form: ContainerFactory = createContainerFactory('form', 'k-col');
 export const Image = (src: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('img', 'k-img', {}, undefined, src);
+export const Picture = (src: MaybeReactive<string>, opts: PictureOptions = {}): ViewBuilder =>
+  new ViewBuilder('picture', 'k-pic', {}, undefined, src, undefined, opts);
 export const Svg = (markup: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('span', 'k-svg', {}, undefined, undefined, markup);
 export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');

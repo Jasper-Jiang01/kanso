@@ -262,4 +262,22 @@ describe('@kanso/ssr Server Renderer, Streaming, State Hydration & Islands', () 
     expect(host.textContent).toContain('SlowRecommendations');
     expect(host.textContent).not.toContain('Loading');
   });
+
+  it('renders responsive Picture() and inline Svg() primitives cleanly on the server', async () => {
+    const { Picture, Svg } = await import('@kanso/core');
+    const html = renderToString(() =>
+      Column(
+        Svg('<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'),
+        Picture('https://cdn.example.com/pc.jpg', {
+          mobile: 'https://cdn.example.com/mb.jpg',
+          webp: 'https://cdn.example.com/pc.webp',
+        })
+          .alt('Flagship')
+          .loading('lazy')
+      )
+    );
+
+    expect(html).toContain('<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle></svg>');
+    expect(html).toContain('<picture class="k-pic"><source media="(max-width: 767px)" srcset="https://cdn.example.com/mb.jpg"><source type="image/webp" srcset="https://cdn.example.com/pc.webp"><img src="https://cdn.example.com/pc.jpg" alt="Flagship" loading="lazy"></picture>');
+  });
 });

@@ -9,6 +9,7 @@
     "dev:playground": "pnpm --filter @kanso/playground dev",
     "dev:flowboard": "pnpm --filter @kanso/flowboard dev",
     "dev:taobao": "pnpm --filter @kanso/taobao dev",
+    "dev:vivo": "pnpm --filter @kanso/vivo dev",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
     "size": "node scripts/measure-size.mjs",
