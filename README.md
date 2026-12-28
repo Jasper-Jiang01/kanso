@@ -1,69 +1,245 @@
-**English** | [简体中文](./README.zh-CN.md)
+<div align="center">
 
-# Kanso (简素) v0.5
+<img src="./docs/assets/banner.svg" alt="Kanso — Speak UI in Pure TypeScript" width="100%" />
 
-**Zero-JSX, Zero-HTML-Template, AI-Native & Compile-First Frontend Architecture.**
+<br />
 
-Kanso is a differentiated frontend architecture that steps completely outside the 30-year markup-and-VDOM paradigm shared by React, Vue, and Angular:
+[![CI](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml/badge.svg)](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml)
+![Core Runtime](https://img.shields.io/badge/core%20runtime-2.98%20KB%20gzip-10b981)
+![Compiler](https://img.shields.io/badge/compiler-Rust%20Oxc%20AOT-6366f1)
+![Zero JSX](https://img.shields.io/badge/syntax-100%25%20Pure%20TypeScript-3b82f6)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](./LICENSE)
 
-1. **Pure TypeScript Declarative Spatial Primitives** — Express structure, layout, forms, variadic containers (`Row({ gap: 8 }, child1, child2)`), auto-reactive AOT slots (`Text(m.count)` without manual `() =>`), direct list item reads (`item.title`), pseudo-states (`.hover()`, `.focus()`), responsive breakpoints (`.sm()`, `.md()`, `.lg()`), universal typed `.css({...})` atomic evaporation, native overlays (`Dialog`, `Popover`, `Portal`), exit animations (`onExit`, `withViewTransition`), and 100k-row virtualized lists (`VirtualList`) as standard `.ts` code. Zero JSX, zero HTML templates, 100% native TypeScript IDE support with no custom LSP.
-2. **Detached State-Graph Model (`model`) & Zero-Provider Lexical Scopes** — State, lazy memoized derivations (`.derived()`), `AbortSignal`-managed async resources (`.resource()`), and batched transitions (`.actions()`) live outside the UI tree. Share scoped models across subtrees via `createToken / provide / inject` on the `Owner` tree (zero `<Provider>` wrapper tags), unlocking **state-preserving HMR** and **atomic Time-Travel rollback (`@kanso/devtools`)**.
-3. **Oxc AOT Static Lowering & Non-Destructive In-Place SSR** — Rust-native `oxc-parser` evaporates static builder trees at build time into native `<template>` clones (`_tpl`) and deduplicated atomic CSS, binding only dynamic slots in $O(1)$. `@kanso/ssr` delivers zero-dependency streaming SSR, `AsyncLocalStorage`-isolated concurrent `renderSSRAsync`, and **in-place DOM hydration** (`Island` / `hydrateIslands`) that preserves element identity, focus, and first-interaction events.
+**English** · [简体中文](./README.zh-CN.md) · [Architecture Whitepaper](./ARCHITECTURE.md) · [AI Spec (`llms.txt`)](./llms.txt)
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/kanso-architecture.md](./.agent/rules/kanso-architecture.md), and [llms.txt](./llms.txt).
+</div>
 
-## Packages & Verified Bundle Sizes (`pnpm size`)
+---
+
+## What is Kanso?
+
+For 30 years, mainstream frontend frameworks (React, Vue, Angular) have shared the exact same three underlying compromises:
+1. **The Hypertext Markup Hangover**: Building complex interactive applications by nesting 1990s XML/HTML angle-bracket tags (`<div>` pyramids in JSX or `.vue` SFC templates) paired with disconnected `.css` files and custom IDE language servers.
+2. **State Trapped Inside the UI Tree**: Storing business state inside view functions that re-execute on every change — spawning `useState` / `useMemo` / `useCallback` / `useEffect` dependency arrays, stale closures, and `<Context.Provider>` wrapper hell.
+3. **Runtime Paying for the Compiler**: Shipping 40 KB+ of Virtual DOM diffing, fiber schedulers, and synthetic event systems to users' browsers.
+
+**Kanso (简素)** takes a radically different path. It combines **Python's conversational readability**, **SwiftUI's spatial composition**, a **detached Push-Pull Signal State Graph**, and **Rust `oxc-parser` Ahead-of-Time (AOT) static evaporation** into a **`2.98 KB` gzipped** core runtime.
+
+---
+
+## A 30-Second Taste
+
+Everything in Kanso is **100% standard `.ts`** — zero `.tsx`, zero `.html` templates, zero `.css` files, zero custom IDE plugins.
+
+```ts
+import { Badge, Button, Column, For, Input, Row, Spacer, Text, When, model, mount, view } from '@kanso/core';
+
+// 1. State & Logic: Flat like a Python class — decoupled from DOM, 0ms testable in Node.
+//    Plain fields = Signals | Native `get` = Lazy Cached Derived | Methods = Auto-Bound Batched Actions
+export const TodoStore = model({
+  draft: '',
+  items: [
+    { id: 1, title: 'Evaporate static trees via Rust Oxc', done: true, originHours: 8 },
+    { id: 2, title: 'Keep core runtime under 3 KB gzipped', done: false, originHours: 5 },
+  ],
+
+  get remaining() {
+    return this.items.filter((i) => !i.done).length;
+  },
+
+  setDraft(text: string) {
+    this.draft = text;
+  },
+  add() {
+    if (!this.draft.trim()) return;
+    this.items = [{ id: Date.now(), title: this.draft.trim(), done: false, originHours: 2 }, ...this.items];
+    this.draft = '';
+  },
+  toggle(id: number) {
+    this.items = this.items.map((i) => (i.id === id ? { ...i, done: !i.done } : i));
+  },
+}).persist('kanso-todos-v1'); // 1-line automatic localStorage sync!
+
+// 2. View Projection: Executes STRICTLY ONCE. Reads like spoken natural language.
+const TodoApp = view(TodoStore, (m) =>
+  Column(
+    { gap: 12, pad: 20 },
+    Row(
+      Text('Sprint Checklist').heading(2),
+      Spacer(),
+      Badge(`${m.remaining} left`).primary()
+    ).middle(),
+
+    Row(
+      { gap: 8 },
+      Input().grow().placeholder('Add a task…').value(m.draft).autofocus().onInput(m.setDraft),
+      Button('Add').primary().click(m.add)
+    ),
+
+    When(
+      m.items.length > 0,
+      For(m.items, (item) =>
+        Row(
+          Text(item.title).bold().pointer().click(() => m.toggle(item.id)),
+          Spacer(),
+          When(item.done, Badge('Done').success()),
+          Text(`${item.originHours}h`).font(12).muted().strike()
+        )
+          .card()
+          .pad(12)
+          .middle()
+      ),
+      Text('All clear! Enjoy your day.').muted().center()
+    )
+  ).maxWidth(520).center()
+);
+
+mount(TodoApp, document.getElementById('app')!);
+```
+
+### What happens at build time? (`@kanso/compiler`)
+You write expressive conversational TypeScript above; Rust's `oxc-parser` **evaporates** the static structure at build time into native C++ `<template>` cloning (`cloneNode(true)`), deduplicated atomic CSS, and surgical $O(1)$ DOM slot bindings:
+
+```js
+// Generated by @kanso/compiler — zero VDOM, zero component re-renders!
+const _t0 = _tpl('<div class="_col _g_12px _p_20px _mw_520px _mxa"><div class="_row _al_center"><h2 class="_text _h2">Sprint Checklist</h2><div class="_grow"></div><span class="_badge _t_primary"> </span></div>...</div>');
+// Dynamic expressions like `${m.remaining} left` bind directly to the exact Text node via O(1) _walk():
+_text(_n0, () => `${m.remaining} left`);
+```
+
+---
+
+## Why Kanso Feels Different (4 Architectural Pillars)
+
+```mermaid
+flowchart LR
+  subgraph Compile["Build Time · @kanso/compiler (Rust Oxc)"]
+    TS["Pure .ts Spatial & Conversational Code"] --> OXC["Oxc AST Static Lowering"]
+    OXC --> TPL["Native &lt;template&gt; HTML Strings"]
+    OXC --> CSS["Deduplicated Zero-Runtime Atomic CSS"]
+    OXC --> WALK["Pre-Resolved O(1) _walk() Slot Pointers"]
+  end
+
+  subgraph Run["Runtime · @kanso/core/runtime (2.98 KB gzip)"]
+    MODEL["Detached State Graph · model()"] -->|"Push-Pull Glitch-Free Signals"| SLOTS["Surgical Text / Attr / LIS List Patch"]
+    TPL -->|"cloneNode(true)"| DOM["Persistent Native DOM"]
+    WALK --> SLOTS
+    SLOTS -->|"O(Δ) Direct Mutation"| DOM
+  end
+```
+
+### 1. Pythonic "Conversational" TypeScript (Zero JSX, Zero CSS Files)
+* **Reads Like Spoken Language**: Write `When(item.vip, Badge('VIP'))`, `For(m.items, item => ...)`, `Row(Left, Spacer(), Right)`, `.between()`, `.card()`, `.pill()`, `.muted()`, `.strike()`, `.autofocus()`, `.draggable()`, `.onDrop(...)` instead of angle-bracket tag soup and CSS class juggling.
+* **Compile-Time Auto-Reactivity**: Dynamic slots (`Text(m.count)`, `.bg(m.active ? '#6366f1' : 'transparent')`, `item.title` inside `For`) are automatically wrapped into $O(1)$ Signal getters at compile time — no manual `() =>` ceremony.
+* **Zero-Runtime Pseudo, Responsive & Escape-Hatch CSS**: `.hover({...})`, `.focus({...})`, `.sm()/.md()/.lg()`, and type-safe `.css({ position: 'fixed', backdropFilter: 'blur(8px)' })` evaporate directly into deduplicated atomic CSS rules.
+
+### 2. State-Graph First, View-as-Projection (Zero Hooks, Zero `<Provider>` Hell)
+* **Flat Python-Style `model({...})`**: Plain properties become Signals; native `get` getters become lazy memoized Push-Pull derivations (order-independent); methods auto-bind `this` and batch mutations; `.resource()` manages async fetching with automatic `AbortSignal` cancellation of stale requests; `.persist('key')` syncs with `localStorage`.
+* **Views Run Strictly Once**: No re-rendering functions, no `useEffect` loops, no stale closures, and **100% state-preserving HMR** out of the box.
+* **Same API for Global & Component-Local State**: Export `const Store = model({...})` for shared state, or call `const local = Draft.create()` inside any view function for isolated per-instance state. Share scoped dependencies via `createToken / provide / inject` on the `Owner` tree with **zero `<Provider>` wrapper tags**.
+
+### 3. Platform-First Native Ergonomics
+* Native `<dialog>` (`Dialog`) & Popover API (`Popover`), CJK IME-protected controlled inputs (`_input`), View Transitions (`withViewTransition`), Promise-coordinated exit animations (`onExit`), zero-footgun HTML5 Drag & Drop (`.onDrop` auto-guards `dragover`), `.ref(el => ...)` direct DOM interop for ECharts/Monaco/Canvas, and 1-line Web Component export (`defineElement('my-widget', MyView)`).
+
+### 4. Zero-Dependency Streaming Edge SSR & In-Place Hydration (`@kanso/ssr`)
+* Renders on Node.js, Cloudflare Workers, Deno, or Bun at **~80,000 pages/sec** with zero `jsdom`/`happy-dom` dependencies and `AsyncLocalStorage` request isolation (`renderSSRAsync`).
+* **Non-Destructive In-Place Island Hydration (`Island` / `hydrateIslands`)**: Adopts existing server DOM nodes in place (preserving element identity, input focus, and replaying capture-phase clicks before JS finishes loading).
+
+---
+
+## Real-World Showcases Included in This Repo
+
+Both flagship applications below are built in **100% pure `.ts` with zero `.tsx`, zero `.html` templates, zero `.css` files, and zero manual `<style>` tags**:
+
+### 1. FlowBoard (`examples/flowboard`) — Linear-Grade B2B Agile SaaS Workspace
+Multi-route SPA (`@kanso/router`), native cross-column Kanban Drag & Drop, per-column isolated `ColumnQuickDraft.create()` quick-add inputs, table view with 1-pass double-click inline title rename & batch mutations, `⌘K` keyboard-navigable Spotlight command palette, live workload charts, and automatic `localStorage` persistence.
+
+<img src="./docs/assets/flowboard.png" alt="FlowBoard — Built with 100% Pure TypeScript Kanso" width="100%" />
+
+```bash
+pnpm --filter @kanso/flowboard dev
+```
+
+### 2. Taobao Storefront (`examples/taobao`) — High-Density B2C E-Commerce Mall
+Full e-commerce storefront featuring an `AbortSignal` race-protected category/search `$resource` engine, CJK IME-safe search capsule, fine-grained $O(1)$ flash-sale countdown ticker, SKU quick-view picker, and live cross-store tiered promotion engine (`每满 ¥300 减 ¥40` + 88VIP coupon stacking + DevTools Time-Travel).
+
+<img src="./docs/assets/taobao.png" alt="Taobao Storefront — Built with 100% Pure TypeScript Kanso" width="100%" />
+
+```bash
+pnpm --filter @kanso/taobao dev
+```
+
+---
+
+## Verified Bundle Sizes & Benchmarks
+
+### Production Bundle Budgets (`pnpm size`, enforced in CI)
 
 | Package / Entry | Responsibility | Gzip | Brotli |
 | :--- | :--- | ---: | ---: |
-| `@kanso/core/runtime` | AOT target core runtime (Push-Pull Signal, multi-node LIS `List`, CJK IME guard, hydration cursor) | **2.99 KB** | **2.75 KB** |
-| `@kanso/core/model` | DOM-free detached State Graph & `AbortSignal` async resource primitive | **1.64 KB** | **1.50 KB** |
-| `@kanso/core/virtual` | 100k-row modulo-pooled virtual scroller `VirtualList` | **0.97 KB** | **0.86 KB** |
-| `@kanso/router` | Type-safe signal router (dynamic params, query, `lazy` code-split, `preload`, View Transitions) | **1.90 KB** | **1.70 KB** |
-| `@kanso/devtools` | Live State-Graph monitor HUD + multi-snapshot Time-Travel rollback | **1.96 KB** | **1.66 KB** |
-| `@kanso/testing` | Headless `testModel` harness & zero-`act()` `mountTest` spatial view harness | **~1.4 KB** | **~1.2 KB** |
-| `@kanso/ssr` | Zero-dep server renderer, concurrent `renderSSRAsync`, `ReadableStream` & in-place `Island` hydration | **4.15 KB** | **3.74 KB** |
-| `@kanso/compiler` | `oxc-parser` static lowering compiler, SourceMaps, reactivity lint diagnostics & atomic CSS | Build-time | Build-time |
-| `@kanso/vite-plugin` | Vite plugin (incremental atomic CSS, model & view state-preserving HMR, build telemetry) | Build-time | Build-time |
-| `create-kanso` | Official project scaffolder (`spa`, `< 3 KB` Web Component `widget`, and edge `ssr` templates) | CLI | CLI |
+| **`@kanso/core/runtime`** | **AOT target core runtime (Push-Pull Signals, LIS `List`, IME guard, hydration cursor)** | **2.98 KB** | **2.74 KB** |
+| `@kanso/core/model` | Detached flat State Graph, `AbortSignal` `$resource` & `.persist()` | **1.97 KB** | **1.82 KB** |
+| `@kanso/core/virtual` | 100,000-row modulo-pooled virtual scroller (`VirtualList`) | **0.99 KB** | **0.89 KB** |
+| `@kanso/router` | Type-safe signal router (`:params` inference, `lazy`, `preload`, View Transitions) | **1.90 KB** | **1.70 KB** |
+| `@kanso/devtools` | Live State-Graph inspector HUD + multi-snapshot Time-Travel rollback | **1.96 KB** | **1.66 KB** |
+| `@kanso/testing` | Headless `testModel` harness & zero-`act()` `mountTest` DOM harness | **0.88 KB** | **0.75 KB** |
+| `@kanso/ssr` | Zero-dep server renderer, `renderSSRAsync`, streaming & in-place `Island` hydration | **4.15 KB** | **3.74 KB** |
 
-## Benchmarks (`pnpm bench`, Node v26)
+### Reproducible Architecture Benchmarks (`pnpm bench`, Node v26)
 
-| Benchmark | Throughput / Latency | Notes |
+| Benchmark | Measured Result | Architectural Reason |
 | :--- | :--- | :--- |
-| **Diamond Signal Propagation (100,000 sync flushes)** | **1,875,000+ ops/sec** (~0.53 µs/op) | Glitch-free single convergence on `A -> B, C -> D` |
-| **AOT `<template>` 1,000-Row Initial Mount** | **~14.7 ms** | Template cloning + 2,000 reactive text slot bindings |
-| **Single-Row $O(1)$ Patch (inside 1,000-row list)** | **~71.7 µs / update** | Bypasses list diffing; mutates target `Text.data` directly |
-| **1,000-Row LIS Full Reverse** | **~3.6 ms** | 100% DOM node reuse, zero element recreation |
-| **100,000-Row `VirtualList` Initial Mount** | **~2.2 ms** | Mounts only 14 pooled DOM slots for 100,000 items |
-| **100,000-Row `VirtualList` Deep Scroll Sweep** | **~86.5 µs / frame** | ~1% of a 120Hz frame budget (8.3 ms) |
-| **`@kanso/ssr` `renderToString` Throughput** | **89,000+ pages/sec** (~11 µs/page) | Zero `jsdom` / `happy-dom` server dependency |
-| **1,000-Cell Live Ticker (5% delta: VDOM vs Kanso)** | **84.7 µs vs 422.1 µs (5.0× faster)** | $O(\Delta)$ constant update cost independent of tree size |
+| **1,000-Cell Live Ticker (5% delta: VDOM vs Kanso)** | **69.7 µs vs 418.9 µs (6.0× faster)** | $O(\Delta)$ surgical `Text.data` mutation vs $O(N)$ VDOM tree diff |
+| **Diamond Signal Propagation (100,000 sync flushes)** | **1,950,000+ ops/sec** (~0.51 µs/op) | Glitch-free single convergence on `A → B, C → D` |
+| **100,000-Row `VirtualList` Initial Mount** | **1.97 ms** (14 pooled DOM rows) | Modulo-recycled slot pool + GPU `translateY` |
+| **100,000-Row `VirtualList` Deep Scroll Frame** | **74.9 µs / frame** | < 1% of a 120Hz frame budget (8.33 ms) |
+| **Single-Row $O(1)$ Patch (inside 1,000-row list)** | **69.4 µs / update** | Per-row `ReactiveItem<T>` proxy bypasses list diffing |
+| **1,000-Row LIS Full Reverse** | **3.88 ms** | 100% DOM node reuse via Longest Increasing Subsequence |
+| **`@kanso/ssr` Server `renderToString`** | **79,600+ pages/sec** (12.6 µs/page) | Lightweight server DOM without `jsdom` |
 
-## AI-Native Tooling & Project Scaffolding
-
-* **Zero-Hallucination AI Guardrails**: Ships with [llms.txt](./llms.txt), [.agent/rules/kanso-architecture.md](./.agent/rules/kanso-architecture.md), and [.agent/skills/kanso/SKILL.md](./.agent/skills/kanso/SKILL.md) so AI Coding Agents generate idiomatic pure-TS Kanso code and DOM-free model tests on the first pass.
-* **Scaffold a New Project**:
-  ```bash
-  npx create-kanso my-app --template spa       # Multi-route SPA + DevTools
-  npx create-kanso my-widget --template widget # < 3KB Web Component widget (embeddable in React/Vue)
-  npx create-kanso my-edge --template ssr      # Streaming Edge SSR + in-place hydrated Islands
-  ```
+---
 
 ## Quick Start
 
+### Scaffold a New Project (`create-kanso`)
+
+Start greenfield or embed a `< 3 KB` Kanso widget inside an existing React/Vue codebase today:
+
 ```bash
-pnpm install
-pnpm dev        # Launch interactive workbench (includes #/arena VDOM vs Kanso Arena, 100k VirtualList & DevTools)
-pnpm --filter @kanso/taobao dev    # Launch Taobao PC Storefront showcase (B2C e-commerce · 100% pure TS, zero CSS files)
-pnpm --filter @kanso/flowboard dev # Launch FlowBoard SaaS Workspace (B2B multi-route · Kanban DnD · inline edit · ⌘K · localStorage persist)
-pnpm test       # Run all unit, router, SSR, HMR, testing-harness & scaffolder suites
-pnpm typecheck  # Strict TypeScript typecheck across all workspace packages
-pnpm size       # Enforce production gzip/brotli runtime budgets
-pnpm bench      # Run reproducible architecture benchmark suite
-pnpm build      # Build all package dist artifacts and demo production bundle
+npx create-kanso my-app --template spa       # Full SPA + Router + DevTools Time-Travel
+npx create-kanso my-widget --template widget # < 3 KB Web Component embeddable in React / Vue / HTML
+npx create-kanso my-edge --template ssr      # Streaming Edge SSR + Non-Destructive In-Place Islands
 ```
+
+### Run This Monorepo Locally
+
+```bash
+git clone https://github.com/Jasper-Jiang01/kanso.git
+cd kanso
+pnpm install
+
+pnpm --filter @kanso/flowboard dev # Launch FlowBoard Agile SaaS Workspace (http://localhost:5190)
+pnpm --filter @kanso/taobao dev    # Launch Taobao Storefront Showcase (http://localhost:5188)
+pnpm dev                           # Launch VDOM vs Kanso Arena & 100k VirtualList Workbench
+
+pnpm test                          # Run all 49 unit, compiler, router, SSR, HMR & harness tests
+pnpm size                          # Verify < 3 KB runtime & < 2 KB router gzip budgets
+pnpm bench                         # Run reproducible benchmark suite
+```
+
+---
+
+## AI-Native By Design
+
+Why do AI Coding Agents struggle with complex React apps? Because context gets fragmented across `.tsx` markup, `.module.css` selectors, `useEffect` dependency arrays, and browser-coupled state.
+
+Kanso ships first-class AI specifications ([`llms.txt`](./llms.txt), [`.agent/rules/kanso-architecture.md`](./.agent/rules/kanso-architecture.md), and [`.agent/skills/kanso/SKILL.md`](./.agent/skills/kanso/SKILL.md)):
+* **Single-language pure `.ts` context** checked 100% by `tsc --noEmit`;
+* **Conversational Pythonic DSL** with minimal token noise;
+* **Headless `model` verification** allowing AI agents to write and run business-logic tests in Node in milliseconds without spinning up a browser.
+
+---
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE) © Jasper Jiang & Contributors. If Kanso's architectural direction resonates with you, **a ⭐ Star on GitHub helps more engineers discover a post-JSX, post-VDOM frontend future!**
