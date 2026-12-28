@@ -1,0 +1,22 @@
+{
+  "name": "@kanso/playground",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@kanso/compiler": "workspace:*",
+    "@kanso/core": "workspace:*",
+    "@kanso/devtools": "workspace:*",
+    "@kanso/ui": "workspace:*",
+    "sucrase": "^3.35.0"
+  },
+  "devDependencies": {
+    "@kanso/vite-plugin": "workspace:*"
+  }
+}

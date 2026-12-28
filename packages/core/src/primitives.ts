@@ -1,3 +1,4 @@
+import { createEffect } from './signal.js';
 import {
   List,
   Match,
@@ -21,6 +22,7 @@ import {
   type ToneToken,
   type VariantToken,
 } from './styles.js';
+import { _use, type DomDirective } from './interop.js';
 
 export type MaybeReactive<T> = T | (() => T);
 
@@ -36,7 +38,9 @@ export interface LayoutOptions {
 export interface StateStyleSpec {
   bg?: string;
   color?: string;
+  fg?: string;
   borderColor?: string;
+  shadow?: string;
   opacity?: number;
   scale?: number;
   translateY?: number | string;
@@ -106,6 +110,43 @@ function tok(v: string): string {
   return v.toLowerCase().replace(/[^a-z0-9_-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
 }
 
+export type KeyframeSteps = Record<string, Record<string, string | number>>;
+
+function camelToKebabProp(prop: string): string {
+  return prop.startsWith('--') ? prop : prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+}
+
+function hashStr(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i);
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * Declares a deduplicated `@keyframes` animation in pure TypeScript (zero CSS files)
+ * and returns the animation name for `.animate(\`${spin} 1s linear infinite\`)`.
+ */
+export function keyframes(steps: KeyframeSteps): string;
+export function keyframes(name: string, steps: KeyframeSteps): string;
+export function keyframes(
+  nameOrSteps: string | KeyframeSteps,
+  maybeSteps?: KeyframeSteps
+): string {
+  const steps = (typeof nameOrSteps === 'string' ? maybeSteps : nameOrSteps) ?? {};
+  let body = '';
+  for (const [stop, props] of Object.entries(steps)) {
+    let decls = '';
+    for (const [k, v] of Object.entries(props)) {
+      decls += `${camelToKebabProp(k)}:${formatCssPropValue(k, v)};`;
+    }
+    body += `${stop}{${decls}}`;
+  }
+  const kfName =
+    typeof nameOrSteps === 'string' ? nameOrSteps : `kf_${hashStr(body)}`;
+  injectRuntimeRule(`@kf:${kfName}`, `@keyframes ${kfName}{${body}}`);
+  return kfName;
+}
+
 type Mod = { kind: string; val: unknown };
 
 export class ViewBuilder implements RenderableObject {
@@ -116,19 +157,22 @@ export class ViewBuilder implements RenderableObject {
   private _mods: Mod[] = [];
   private _children: Renderable[] = [];
   private _src: MaybeReactive<string> | undefined;
+  private _rawHtml: MaybeReactive<string> | undefined;
 
   constructor(
     tag: string,
     baseClass: string,
     opts: LayoutOptions = {},
     content?: MaybeReactive<string | number>,
-    src?: MaybeReactive<string>
+    src?: MaybeReactive<string>,
+    rawHtml?: MaybeReactive<string>
   ) {
     this._tag = tag;
     this._baseClass = baseClass;
     this._opts = opts;
     this._content = content;
     this._src = src;
+    this._rawHtml = rawHtml;
   }
 
   as(tag: string): this {
@@ -203,6 +247,25 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'overflowHidden', val: true });
     return this;
   }
+  clip(): this {
+    return this.overflowHidden();
+  }
+  transition(v = 'all .25s cubic-bezier(.22,1,.36,1)'): this {
+    this._mods.push({ kind: 'transition', val: v });
+    return this;
+  }
+  unstyled(): this {
+    this._mods.push({ kind: 'unstyled', val: true });
+    return this;
+  }
+  group(): this {
+    this._mods.push({ kind: 'group', val: true });
+    return this;
+  }
+  groupHover(spec: StateStyleSpec): this {
+    this._mods.push({ kind: 'groupHover', val: spec });
+    return this;
+  }
   align(v: AlignToken): this {
     this._mods.push({ kind: 'align', val: v });
     return this;
@@ -223,7 +286,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'tone', val: v });
     return this;
   }
-  variant(v: VariantToken): this {
+  variant(v: MaybeReactive<VariantToken>): this {
     this._mods.push({ kind: 'variant', val: v });
     return this;
   }
@@ -287,6 +350,29 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'bp', val: ['lg', 1024, spec] });
     return this;
   }
+  dark(spec: StateStyleSpec): this {
+    this._mods.push({ kind: 'dark', val: spec });
+    return this;
+  }
+  animate(v: MaybeReactive<string>): this {
+    this._mods.push({ kind: 'animate', val: v });
+    return this;
+  }
+  container(name?: string): this {
+    this._mods.push({ kind: 'container', val: name ?? '' });
+    return this;
+  }
+  cq(minWidth: number, spec: ResponsiveSpec): this {
+    this._mods.push({ kind: 'cq', val: [minWidth, spec] });
+    return this;
+  }
+  use<El extends HTMLElement = HTMLElement, Opts = void>(
+    directive: DomDirective<El, Opts>,
+    ...args: Opts extends void ? [] : [MaybeReactive<Opts>]
+  ): this {
+    this._mods.push({ kind: 'use', val: [directive, args[0]] });
+    return this;
+  }
   heading(level: 1 | 2 | 3 = 2): this {
     this._tag = `h${level}`;
     this._mods.push({ kind: 'heading', val: level });
@@ -346,11 +432,36 @@ export class ViewBuilder implements RenderableObject {
   fullWidth(): this {
     return this.width('100%');
   }
+  fullHeight(): this {
+    return this.height('100%');
+  }
+  role(v: MaybeReactive<string>): this {
+    return this.attr('role', v);
+  }
+  attr(name: string, v: MaybeReactive<string | number | boolean>): this {
+    this._mods.push({ kind: 'attr', val: [name, v] });
+    return this;
+  }
+  on<K extends keyof HTMLElementEventMap>(
+    event: K,
+    fn: (e: HTMLElementEventMap[K]) => void
+  ): this;
+  on(event: string, fn: (e: Event) => void): this;
+  on(event: string, fn: (e: any) => void): this {
+    this._mods.push({ kind: 'on', val: [event, fn] });
+    return this;
+  }
   click(fn: (e: MouseEvent) => void): this {
     return this.onPress(fn);
   }
   dblclick(fn: (e: MouseEvent) => void): this {
     return this.onDblClick(fn);
+  }
+  enter(fn: (e: MouseEvent) => void): this {
+    return this.onMouseEnter(fn);
+  }
+  leave(fn: (e: MouseEvent) => void): this {
+    return this.onMouseLeave(fn);
   }
   ref<E extends HTMLElement = HTMLElement>(fn: (el: E) => void): this {
     this._mods.push({ kind: 'ref', val: fn });
@@ -448,6 +559,14 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'onFocus', val: fn });
     return this;
   }
+  onMouseEnter(fn: (e: MouseEvent) => void): this {
+    this._mods.push({ kind: 'onMouseEnter', val: fn });
+    return this;
+  }
+  onMouseLeave(fn: (e: MouseEvent) => void): this {
+    this._mods.push({ kind: 'onMouseLeave', val: fn });
+    return this;
+  }
   onDragStart(fn: (e: DragEvent) => void): this {
     this._mods.push({ kind: 'onDragStart', val: fn });
     return this;
@@ -499,6 +618,17 @@ export class ViewBuilder implements RenderableObject {
         _attr(el, 'src', this._src);
       } else {
         el.setAttribute('src', this._src);
+      }
+    }
+
+    if (this._rawHtml !== undefined) {
+      if (typeof this._rawHtml === 'function') {
+        const getter = this._rawHtml;
+        createEffect(() => {
+          el.innerHTML = getter();
+        });
+      } else if (!adopting) {
+        el.innerHTML = this._rawHtml;
       }
     }
 
@@ -580,6 +710,41 @@ export class ViewBuilder implements RenderableObject {
         case 'overflowHidden':
           el.style.overflow = 'hidden';
           break;
+        case 'transition':
+          el.style.transition = v as string;
+          break;
+        case 'unstyled':
+          el.classList.remove('k-btn');
+          el.classList.add('k-unstyled');
+          break;
+        case 'group':
+          el.classList.add('k-group');
+          break;
+        case 'groupHover': {
+          const spec = v as StateStyleSpec;
+          const add = (tag: string, decl: string) => {
+            const cls = `_gh_${tag}`;
+            injectRuntimeRule(cls, `.k-group:hover .${cls}{${decl}}`);
+            el.classList.add(cls);
+          };
+          const fgColor = spec.fg ?? spec.color;
+          if (spec.bg !== undefined) add(`bg_${tok(spec.bg)}`, `background:${spec.bg}`);
+          if (fgColor !== undefined) add(`c_${tok(fgColor)}`, `color:${fgColor}`);
+          if (spec.borderColor !== undefined)
+            add(`bc_${tok(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+          if (spec.shadow !== undefined)
+            add(`sd_${tok(spec.shadow)}`, `box-shadow:${spec.shadow}`);
+          if (spec.opacity !== undefined)
+            add(`op_${tok(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+          if (spec.scale !== undefined || spec.translateY !== undefined) {
+            const pts: string[] = [];
+            if (spec.scale !== undefined) pts.push(`scale(${spec.scale})`);
+            if (spec.translateY !== undefined) pts.push(`translateY(${toCssSize(spec.translateY)})`);
+            const tf = pts.join(' ');
+            add(`tf_${tok(tf)}`, `transform:${tf}`);
+          }
+          break;
+        }
         case 'align':
           el.classList.add(`k-al-${v as string}`);
           break;
@@ -603,7 +768,17 @@ export class ViewBuilder implements RenderableObject {
           }
           break;
         case 'variant':
-          el.classList.add(`k-v-${v as string}`);
+          if (typeof v === 'function') {
+            let prev = '';
+            _style(el, '--k-v-sync', () => {
+              const next = `k-v-${(v as () => VariantToken)()}`;
+              if (prev && prev !== next) el.classList.remove(prev);
+              el.classList.add((prev = next));
+              return '';
+            });
+          } else {
+            el.classList.add(`k-v-${v as string}`);
+          }
           break;
         case 'bg':
           if (typeof v === 'function') _style(el, 'background', v as () => string);
@@ -645,10 +820,13 @@ export class ViewBuilder implements RenderableObject {
             injectRuntimeRule(cls, `.${cls}:${pseudo}{${decl}}`);
             el.classList.add(cls);
           };
+          const fgColor = spec.fg ?? spec.color;
           if (spec.bg !== undefined) add(`bg_${tok(spec.bg)}`, `background:${spec.bg}`);
-          if (spec.color !== undefined) add(`c_${tok(spec.color)}`, `color:${spec.color}`);
+          if (fgColor !== undefined) add(`c_${tok(fgColor)}`, `color:${fgColor}`);
           if (spec.borderColor !== undefined)
             add(`bc_${tok(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+          if (spec.shadow !== undefined)
+            add(`sd_${tok(spec.shadow)}`, `box-shadow:${spec.shadow}`);
           if (spec.opacity !== undefined)
             add(`op_${tok(String(spec.opacity))}`, `opacity:${spec.opacity}`);
           if (spec.scale !== undefined || spec.translateY !== undefined) {
@@ -683,6 +861,68 @@ export class ViewBuilder implements RenderableObject {
           if (spec.direction !== undefined) add(`dir_${spec.direction}`, `flex-direction:${spec.direction}`);
           if (spec.hide !== undefined)
             add(spec.hide ? 'hide' : 'show', `display:${spec.hide ? 'none' : 'flex'}`);
+          break;
+        }
+        case 'dark': {
+          const spec = v as StateStyleSpec;
+          const add = (tag: string, decl: string) => {
+            const cls = `_dk_${tag}`;
+            injectRuntimeRule(cls, `[data-kanso-theme="dark"] .${cls}{${decl}}`);
+            el.classList.add(cls);
+          };
+          const fgColor = spec.fg ?? spec.color;
+          if (spec.bg !== undefined) add(`bg_${tok(spec.bg)}`, `background:${spec.bg}`);
+          if (fgColor !== undefined) add(`c_${tok(fgColor)}`, `color:${fgColor}`);
+          if (spec.borderColor !== undefined)
+            add(`bc_${tok(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+          if (spec.shadow !== undefined)
+            add(`sd_${tok(spec.shadow)}`, `box-shadow:${spec.shadow}`);
+          if (spec.opacity !== undefined)
+            add(`op_${tok(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+          break;
+        }
+        case 'animate':
+          if (typeof v === 'function') _style(el, 'animation', v as () => string);
+          else el.style.animation = v as string;
+          break;
+        case 'container':
+          (el.style as unknown as Record<string, string>).containerType = 'inline-size';
+          if (v) (el.style as unknown as Record<string, string>).containerName = v as string;
+          break;
+        case 'cq': {
+          const [minW, spec] = v as [number, ResponsiveSpec];
+          const add = (tag: string, decl: string) => {
+            const cls = `_cq${minW}_${tag}`;
+            injectRuntimeRule(cls, `@container (min-width:${minW}px){.${cls}{${decl}}}`);
+            el.classList.add(cls);
+          };
+          if (spec.cols !== undefined) {
+            const css =
+              typeof spec.cols === 'number' ? `repeat(${spec.cols},minmax(0,1fr))` : spec.cols;
+            add(`cols_${tok(String(spec.cols))}`, `grid-template-columns:${css}`);
+          }
+          if (spec.gap !== undefined) {
+            const s = toCssSize(spec.gap);
+            add(`g_${tok(s)}`, `gap:${s}`);
+          }
+          if (spec.pad !== undefined) {
+            const s = toCssSize(spec.pad);
+            add(`p_${tok(s)}`, `padding:${s}`);
+          }
+          if (spec.direction !== undefined) add(`dir_${spec.direction}`, `flex-direction:${spec.direction}`);
+          if (spec.hide !== undefined)
+            add(spec.hide ? 'hide' : 'show', `display:${spec.hide ? 'none' : 'flex'}`);
+          break;
+        }
+        case 'use': {
+          const [dir, rawOpt] = v as [DomDirective<HTMLElement, unknown>, unknown];
+          const getter =
+            rawOpt === undefined
+              ? undefined
+              : typeof rawOpt === 'function'
+                ? (rawOpt as () => unknown)
+                : () => rawOpt;
+          _use(el, dir, getter);
           break;
         }
         case 'heading':
@@ -794,6 +1034,28 @@ export class ViewBuilder implements RenderableObject {
         case 'onFocus':
           _on(el, 'focus', v as EventListener);
           break;
+        case 'onMouseEnter':
+          _on(el, 'mouseenter', v as EventListener);
+          break;
+        case 'onMouseLeave':
+          _on(el, 'mouseleave', v as EventListener);
+          break;
+        case 'attr': {
+          const [attrName, attrVal] = v as [string, MaybeReactive<string | number | boolean>];
+          if (typeof attrVal === 'function') {
+            _attr(el, attrName, attrVal);
+          } else if (attrVal === true) {
+            el.setAttribute(attrName, '');
+          } else if (attrVal !== false && attrVal != null) {
+            el.setAttribute(attrName, String(attrVal));
+          }
+          break;
+        }
+        case 'on': {
+          const [evName, evFn] = v as [string, EventListener];
+          _on(el, evName, evFn);
+          break;
+        }
         case 'ref':
           (v as (node: HTMLElement) => void)(el);
           break;
@@ -914,7 +1176,7 @@ export const Text = (content: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('p', 'k-text', {}, content);
 export const Badge = (content: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('span', 'k-badge', {}, content);
-export const Button = (label: MaybeReactive<string | number>): ViewBuilder =>
+export const Button = (label?: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('button', 'k-btn', {}, label);
 export const Input = (): ViewBuilder => new ViewBuilder('input', 'k-input');
 export const Textarea = (): ViewBuilder => new ViewBuilder('textarea', 'k-textarea');
@@ -933,6 +1195,8 @@ export const Label = (content?: MaybeReactive<string | number>): ViewBuilder =>
 export const Form: ContainerFactory = createContainerFactory('form', 'k-col');
 export const Image = (src: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('img', 'k-img', {}, undefined, src);
+export const Svg = (markup: MaybeReactive<string>): ViewBuilder =>
+  new ViewBuilder('span', 'k-svg', {}, undefined, undefined, markup);
 export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');
 export const Spacer = (): ViewBuilder => new ViewBuilder('div', 'k-box').grow();
 

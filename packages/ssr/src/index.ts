@@ -5,6 +5,7 @@ import {
   batch,
   createEffect,
   createRoot,
+  createSignal,
   flushSync,
   mount,
   provide,
@@ -42,12 +43,21 @@ interface AsyncStoreLike<T> {
   getStore(): T | undefined;
 }
 
+interface StreamDocContext {
+  seq: number;
+  register: (id: string, task: Promise<() => Renderable>) => void;
+}
+
+type SSRDocInstance = ReturnType<typeof createSSRDocument> & {
+  _streamCtx?: StreamDocContext;
+};
+
 // Per-request isolated SSRDocument storage (prevents concurrent async SSR cross-request clobbering
 // while remaining 100% browser-bundle & Edge safe with zero static `node:` imports)
-let docStorage: AsyncStoreLike<ReturnType<typeof createSSRDocument>> | null = null;
-let syncActiveDoc: ReturnType<typeof createSSRDocument> | null = null;
+let docStorage: AsyncStoreLike<SSRDocInstance> | null = null;
+let syncActiveDoc: SSRDocInstance | null = null;
 
-async function ensureAsyncDocStorage(): Promise<AsyncStoreLike<ReturnType<typeof createSSRDocument>> | null> {
+async function ensureAsyncDocStorage(): Promise<AsyncStoreLike<SSRDocInstance> | null> {
   if (docStorage) return docStorage;
   try {
     const dynImport = new Function('m', 'return import(m)') as (m: string) => Promise<{
@@ -381,6 +391,229 @@ export function renderToStream(
         controller.enqueue(encoder.encode(html));
         return;
       }
+      if (options.models) {
+        const json = serializeState(dehydrateModels(options.models));
+        controller.enqueue(
+          encoder.encode(`<script id="__KANSO_STATE__" type="application/json">${json}</script>`)
+        );
+      }
+      controller.close();
+    },
+  });
+}
+
+export interface AsyncBoundaryOptions<T> {
+  fallback?: () => Renderable;
+  render: (data: T) => Renderable;
+  error?: (err: Error) => Renderable;
+}
+
+function toPromiseFromSource<T>(
+  source: Promise<T> | (() => Promise<T>) | Resource<T>
+): { immediate?: { ok: true; data: T } | { ok: false; err: Error }; promise?: Promise<T> } {
+  if (typeof source === 'function') {
+    return { promise: source() };
+  }
+  if (source && typeof source === 'object' && 'then' in source && typeof source.then === 'function') {
+    return { promise: source };
+  }
+  const res = source as Resource<T>;
+  if (res.status === 'ready') return { immediate: { ok: true, data: res.data as T } };
+  if (res.status === 'error')
+    return { immediate: { ok: false, err: res.error ?? new Error('Resource failed') } };
+  return {
+    promise: new Promise<T>((resolve, reject) => {
+      createRoot((dispose) => {
+        createEffect(() => {
+          if (res.status === 'ready') {
+            queueMicrotask(dispose);
+            resolve(res.data as T);
+          } else if (res.status === 'error') {
+            queueMicrotask(dispose);
+            reject(res.error ?? new Error('Resource failed'));
+          }
+        });
+      });
+    }),
+  };
+}
+
+/**
+ * Out-of-order streaming async boundary (`Promise<T>` or `model` `$resource`).
+ * - In `renderToStreamAsync`: immediately streams `fallback` HTML with a lightweight marker,
+ *   then pushes `<template>` + inline `$KB(...)` swap script chunks out-of-order as each Promise resolves!
+ * - In client `mount`: renders `fallback` and swaps to `render(data)` reactively upon resolution.
+ */
+export function AsyncBoundary<T>(
+  source: Promise<T> | (() => Promise<T>) | Resource<T>,
+  opts: AsyncBoundaryOptions<T>
+): RenderableObject {
+  return {
+    [RENDER_SYMBOL]() {
+      const currentDoc = (docStorage?.getStore() ?? syncActiveDoc) as SSRDocInstance | null;
+      const streamCtx = currentDoc?._streamCtx;
+
+      if (streamCtx) {
+        const inspected = toPromiseFromSource(source);
+        if (inspected.immediate) {
+          const v = inspected.immediate.ok
+            ? opts.render(inspected.immediate.data)
+            : opts.error
+              ? opts.error(inspected.immediate.err)
+              : null;
+          const wrap = document.createElement('div');
+          if (v instanceof Node) wrap.appendChild(v);
+          else if (v && typeof v === 'object' && RENDER_SYMBOL in v) wrap.appendChild(v[RENDER_SYMBOL]());
+          else if (v != null && typeof v !== 'boolean')
+            wrap.appendChild(document.createTextNode(String(v)));
+          return wrap;
+        }
+
+        const id = `kb_${++streamCtx.seq}`;
+        const placeholder = document.createElement('div');
+        placeholder.setAttribute('data-k-async', id);
+        if (opts.fallback) {
+          const fb = opts.fallback();
+          if (fb instanceof Node) placeholder.appendChild(fb);
+          else if (fb && typeof fb === 'object' && RENDER_SYMBOL in fb)
+            placeholder.appendChild(fb[RENDER_SYMBOL]());
+          else if (fb != null && typeof fb !== 'boolean')
+            placeholder.appendChild(document.createTextNode(String(fb)));
+        }
+
+        const renderTask = inspected.promise!.then(
+          (data) => () => opts.render(data),
+          (err) => () =>
+            opts.error
+              ? opts.error(err instanceof Error ? err : new Error(String(err)))
+              : document.createTextNode('')
+        );
+        streamCtx.register(id, renderTask);
+        return placeholder;
+      }
+
+      // Client runtime reactive fallback
+      const host = document.createElement('div');
+      const stateSig = createSignal<
+        { kind: 'loading' } | { kind: 'ready'; data: T } | { kind: 'error'; err: Error }
+      >({ kind: 'loading' });
+
+      const inspected = toPromiseFromSource(source);
+      if (inspected.immediate) {
+        stateSig.set(
+          inspected.immediate.ok
+            ? { kind: 'ready', data: inspected.immediate.data }
+            : { kind: 'error', err: inspected.immediate.err }
+        );
+      } else if (inspected.promise) {
+        inspected.promise.then(
+          (data) => stateSig.set({ kind: 'ready', data }),
+          (err) =>
+            stateSig.set({
+              kind: 'error',
+              err: err instanceof Error ? err : new Error(String(err)),
+            })
+        );
+      }
+
+      createEffect(() => {
+        const st = stateSig();
+        host.replaceChildren();
+        const next =
+          st.kind === 'loading'
+            ? opts.fallback?.()
+            : st.kind === 'ready'
+              ? opts.render(st.data)
+              : opts.error?.(st.err);
+        if (next instanceof Node) host.appendChild(next);
+        else if (next && typeof next === 'object' && RENDER_SYMBOL in next)
+          host.appendChild(next[RENDER_SYMBOL]());
+        else if (next != null && typeof next !== 'boolean')
+          host.appendChild(document.createTextNode(String(next)));
+      });
+
+      return host;
+    },
+  };
+}
+
+const STREAM_SWAP_HELPER =
+  '<script>window.$KB=(i,t)=>{const h=document.querySelector(\'[data-k-async="\'+i+\'"]\'),p=document.getElementById(t);if(h&&p){h.replaceWith(...p.content.childNodes);p.remove();}}</script>';
+
+/**
+ * Out-of-Order Async Streaming SSR (`ReadableStream<Uint8Array>`):
+ * 1. Immediately flushes the synchronous HTML shell + `AsyncBoundary` fallbacks on first byte.
+ * 2. Streams `<template>` + `$KB(...)` swap chunks in true completion order (fast boundaries
+ *    flush immediately without head-of-line blocking behind slower boundaries!).
+ */
+export function renderToStreamAsync(
+  viewInput: Renderable | (() => Renderable),
+  options: RenderSSROptions = {}
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      await ensureAsyncDocStorage();
+      const pending: Array<{ id: string; task: Promise<() => Renderable> }> = [];
+
+      const shellHtml = withServerDOM((doc) => {
+        const streamDoc = doc as SSRDocInstance;
+        streamDoc._streamCtx = {
+          seq: 0,
+          register(id, task) {
+            pending.push({ id, task });
+          },
+        };
+        const { container, dispose } = mountIntoSSRDoc(doc, viewInput, options.provide);
+        try {
+          return container.childNodes.map((c) => c.toHtml()).join('');
+        } finally {
+          dispose();
+          streamDoc._streamCtx = undefined;
+        }
+      });
+
+      let firstChunk = '';
+      if (options.includeBaseCss) {
+        firstChunk += `<style id="__KANSO_CSS__">${BASE_CSS}</style>`;
+      }
+      firstChunk += shellHtml;
+      if (pending.length > 0) {
+        firstChunk += STREAM_SWAP_HELPER;
+      }
+      controller.enqueue(encoder.encode(firstChunk));
+
+      if (pending.length > 0) {
+        const timeoutMs = options.timeoutMs ?? 5000;
+        let closed = false;
+
+        await new Promise<void>((resolveAll) => {
+          let remaining = pending.length;
+          const timer = setTimeout(() => {
+            closed = true;
+            resolveAll();
+          }, timeoutMs);
+
+          for (const item of pending) {
+            item.task.then((renderResolved) => {
+              if (closed) return;
+              const resolvedHtml = renderToString(renderResolved, {
+                includeBaseCss: false,
+                provide: options.provide,
+              });
+              const tplId = `__kb_tpl_${item.id}`;
+              const chunk = `<template id="${tplId}">${resolvedHtml}</template><script>$KB(${JSON.stringify(item.id)},${JSON.stringify(tplId)})</script>`;
+              controller.enqueue(encoder.encode(chunk));
+              if (--remaining === 0) {
+                clearTimeout(timer);
+                resolveAll();
+              }
+            });
+          }
+        });
+      }
+
       if (options.models) {
         const json = serializeState(dehydrateModels(options.models));
         controller.enqueue(

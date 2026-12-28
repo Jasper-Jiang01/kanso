@@ -150,3 +150,47 @@ export function withViewTransition(fn: () => void): void {
     run();
   }
 }
+
+export interface DirectiveHandle<Opts = any> {
+  update?: (nextOptions: Opts) => void;
+  destroy?: () => void;
+}
+
+export type DirectiveCleanup<Opts = any> = (() => void) | DirectiveHandle<Opts> | void;
+
+export type DomDirective<El extends HTMLElement = HTMLElement, Opts = void> = (
+  el: El,
+  options: Opts
+) => DirectiveCleanup<Opts>;
+
+/**
+ * Internal & runtime lifecycle bridge for `.use(directive, options?)`.
+ * Connects any vanilla DOM library (ECharts, Monaco, Canvas, Sortable, IntersectionObserver)
+ * to Kanso's reactive Signal graph and Owner disposal tree with zero adapter boilerplate.
+ */
+export function _use<El extends HTMLElement, Opts>(
+  el: El,
+  directive: DomDirective<El, Opts>,
+  getOptions?: () => Opts
+): void {
+  const initialOpts = getOptions ? getOptions() : (undefined as Opts);
+  const res = directive(el, initialOpts);
+  if (typeof res === 'function') {
+    onCleanup(res);
+  } else if (res && typeof res === 'object') {
+    if (typeof res.update === 'function' && getOptions) {
+      let first = true;
+      createEffect(() => {
+        const val = getOptions();
+        if (first) {
+          first = false;
+          return;
+        }
+        res.update!(val);
+      });
+    }
+    if (typeof res.destroy === 'function') {
+      onCleanup(() => res.destroy!());
+    }
+  }
+}

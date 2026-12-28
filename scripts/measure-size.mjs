@@ -35,6 +35,7 @@ const routerSize = await measure('@kanso/router (standalone)', 'packages/router/
 await measure('@kanso/devtools (standalone)', 'packages/devtools/src/index.ts', ['@kanso/core/runtime']);
 await measure('@kanso/testing (standalone)', 'packages/testing/src/index.ts', ['@kanso/core']);
 await measure('@kanso/ssr (server+client)', 'packages/ssr/src/index.ts', ['@kanso/core']);
+await measure('@kanso/ui (standalone)', 'packages/ui/src/index.ts', ['@kanso/core']);
 await measure('@kanso/core (full)', 'packages/core/src/index.ts');
 
 if (runtime.gzip > 3072) {

@@ -1,4 +1,5 @@
-// Push-Pull Glitch-Free Signal Kernel with Ownership Tree, Exit Hooks, Cycle Detection & Error Boundaries
+// Zero-Allocation Cursor-Tracked Push-Pull Glitch-Free Signal Kernel
+// Steady-state updates perform O(1) cursor verification with zero Set/Array churn.
 
 const CLEAN = 0;
 const CHECK = 1;
@@ -18,6 +19,7 @@ interface Subscriber {
   st: number;
   d: Source[];
   dv: number[];
+  i: number;
   k: 0 | 1; // 0 = derived, 1 = effect
 }
 
@@ -54,8 +56,7 @@ let activeOwner: Owner | null = null;
 let activeEffect: EffectNode | null = null;
 
 let batchDepth = 0;
-let flushScheduled = false;
-let flushing = false;
+let fState = 0; // 0 = idle, 1 = scheduled, 2 = flushing
 const effectQueue: EffectNode[] = [];
 
 export const createChildOwner = (
@@ -86,7 +87,9 @@ export function handleError(err: unknown, owner: Owner | null = activeOwner): vo
 }
 
 export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
-  const po = activeOwner, ps = activeSub, pe = activeEffect;
+  const po = activeOwner,
+    ps = activeSub,
+    pe = activeEffect;
   activeOwner = o;
   activeSub = activeEffect = null;
   try {
@@ -108,23 +111,23 @@ export function onCleanup(cb: Cleanup): void {
   else if (activeOwner && !activeOwner.z) (activeOwner.c ??= []).push(cb);
 }
 
-function unlinkDeps(sub: Subscriber): void {
+function trimDeps(sub: Subscriber, from = 0): void {
   const d = sub.d;
-  for (let i = 0; i < d.length; i++) d[i].s.delete(sub);
-  d.length = sub.dv.length = 0;
+  if (from < d.length) {
+    for (let j = from; j < d.length; j++) d[j].s.delete(sub);
+    d.length = sub.dv.length = from;
+  }
 }
 
 function runCleanups(list: Cleanup[] | null): void {
-  if (!list) return;
-  for (let i = list.length - 1; i >= 0; i--) list[i]();
-  list.length = 0;
+  if (list) while (list.length) list.pop()!();
 }
 
 function disposeEffect(e: EffectNode): void {
   if (e.z) return;
   e.z = true;
   e.q = false;
-  unlinkDeps(e);
+  trimDeps(e);
   runCleanups(e.c);
   e.o?.ef?.delete(e);
 }
@@ -133,22 +136,32 @@ export function disposeOwner(o: Owner): void {
   if (o.z) return;
   o.z = true;
   o.ch?.forEach(disposeOwner);
-  o.ch?.clear();
   o.ef?.forEach((e) => {
     e.o = null;
     disposeEffect(e);
   });
-  o.ef?.clear();
   runCleanups(o.c);
   o.p?.ch?.delete(o);
-  o.p = null;
+  o.ch = o.ef = o.p = null;
 }
 
 function track(src: Source): void {
-  if (!activeSub || activeSub.d.includes(src)) return;
-  activeSub.d.push(src);
-  activeSub.dv.push(src.v);
-  src.s.add(activeSub);
+  const sub = activeSub;
+  if (!sub) return;
+  const d = sub.d,
+    i = sub.i;
+  // 99% steady-state fast path: dependency order unchanged -> O(1) version stamp, zero Set churn!
+  if (d[i] === src) {
+    sub.dv[i] = src.v;
+    sub.i = i + 1;
+    return;
+  }
+  for (let j = 0; j < i; j++) if (d[j] === src) return;
+  if (i < d.length) trimDeps(sub, i);
+  d.push(src);
+  sub.dv.push(src.v);
+  sub.i = i + 1;
+  src.s.add(sub);
 }
 
 function markSub(sub: Subscriber, st: number): void {
@@ -160,8 +173,8 @@ function markSub(sub: Subscriber, st: number): void {
     if (!e.z && !e.q) {
       e.q = true;
       effectQueue.push(e);
-      if (!flushScheduled && !flushing && !batchDepth) {
-        flushScheduled = true;
+      if (!fState && !batchDepth) {
+        fState = 1;
         queueMicrotask(flushEffects);
       }
     }
@@ -181,64 +194,67 @@ function depsChanged(sub: Subscriber): boolean {
   return false;
 }
 
-function updateDerived<T>(n: DerivedNode<T>): void {
-  if (n.st === COMPUTING) throw new Error('Kanso: circular derived');
-  if (n.st === CLEAN) return;
-  if (n.st === CHECK && !depsChanged(n)) {
-    n.st = CLEAN;
-    return;
-  }
-  n.st = COMPUTING;
-  unlinkDeps(n);
-  const ps = activeSub, pe = activeEffect;
-  activeSub = n;
-  activeEffect = null;
-  let next: T;
+const runSub = <T>(
+  sub: Subscriber,
+  o: Owner | null,
+  ef: EffectNode | null,
+  fn: () => T
+): T => {
+  sub.i = 0;
+  const ps = activeSub,
+    po = activeOwner,
+    pe = activeEffect;
+  activeSub = sub;
+  activeOwner = o;
+  activeEffect = ef;
   try {
-    next = n.f();
-  } catch (err) {
-    n.st = DIRTY;
-    throw err;
+    return fn();
   } finally {
-    activeSub = ps;
-    activeEffect = pe;
-  }
-  n.st = CLEAN;
-  if (!n.v || !Object.is(n.x, next)) {
-    n.x = next;
-    n.v++;
-  }
-}
-
-function runEffect(e: EffectNode): void {
-  if (e.z) return;
-  runCleanups(e.c);
-  unlinkDeps(e);
-  e.st = CLEAN;
-  const ps = activeSub, po = activeOwner, pe = activeEffect;
-  activeSub = activeEffect = e;
-  activeOwner = e.o;
-  try {
-    e.f();
-  } catch (err) {
-    handleError(err, e.o);
-  } finally {
+    trimDeps(sub, sub.i);
     activeSub = ps;
     activeOwner = po;
     activeEffect = pe;
   }
+};
+
+function updateDerived<T>(n: DerivedNode<T>): void {
+  if (n.st === COMPUTING) throw new Error('circular derived');
+  if (n.st === CLEAN || (n.st === CHECK && !depsChanged(n))) {
+    n.st = CLEAN;
+    return;
+  }
+  n.st = COMPUTING;
+  try {
+    const next = runSub(n, activeOwner, null, n.f);
+    n.st = CLEAN;
+    if (!n.v || !Object.is(n.x, next)) ((n.x = next), n.v++);
+  } catch (err) {
+    n.st = DIRTY;
+    throw err;
+  }
+}
+
+function runEffect(e: EffectNode): void {
+  if (!e.z) {
+    runCleanups(e.c);
+    e.st = CLEAN;
+    try {
+      runSub(e, e.o, e, e.f);
+    } catch (err) {
+      handleError(err, e.o);
+    }
+  }
 }
 
 function flushEffects(): void {
-  if (flushing) return;
-  flushing = true;
-  flushScheduled = false;
+  if (fState === 2) return;
+  fState = 2;
   let guard = 0;
   try {
     while (effectQueue.length) {
       if (++guard > 1000) {
         effectQueue.length = 0;
-        throw new Error('Kanso: effect loop');
+        throw new Error('effect loop');
       }
       const e = effectQueue.shift()!;
       e.q = false;
@@ -255,7 +271,7 @@ function flushEffects(): void {
       }
     }
   } finally {
-    flushing = false;
+    fState = 0;
   }
 }
 
@@ -294,7 +310,7 @@ export function createSignal<T>(initialValue: T): Signal<T> {
     if (Object.is(n.x, val)) return;
     n.x = val;
     n.v++;
-    if (n.s.size) for (const s of [...n.s]) markSub(s, DIRTY);
+    n.s.forEach((s) => markSub(s, DIRTY));
   };
   const sig = get as Signal<T>;
   sig.get = get;
@@ -304,7 +320,15 @@ export function createSignal<T>(initialValue: T): Signal<T> {
 
 export function createDerived<T>(fn: () => T): () => T {
   const n: DerivedNode<T> = {
-    k: 0, x: undefined as T, v: 0, f: fn, st: DIRTY, d: [], dv: [], s: new Set(),
+    k: 0,
+    x: undefined as T,
+    v: 0,
+    f: fn,
+    st: DIRTY,
+    d: [],
+    dv: [],
+    i: 0,
+    s: new Set(),
   };
   return (): T => (updateDerived(n), track(n), n.x);
 }
@@ -312,7 +336,16 @@ export function createDerived<T>(fn: () => T): () => T {
 export function createEffect(fn: () => void): () => void {
   const o = activeOwner;
   const e: EffectNode = {
-    k: 1, f: fn, o, st: CLEAN, d: [], dv: [], c: [], q: false, z: false,
+    k: 1,
+    f: fn,
+    o,
+    st: CLEAN,
+    d: [],
+    dv: [],
+    i: 0,
+    c: [],
+    q: false,
+    z: false,
   };
   if (o && !o.z) (o.ef ??= new Set()).add(e);
   runEffect(e);

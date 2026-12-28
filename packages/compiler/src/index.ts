@@ -1,5 +1,6 @@
 export {
   compileKanso,
+  type CompileOptions,
   type CompileResult,
   type CompileStats,
   type CompileWarning,

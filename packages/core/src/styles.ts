@@ -58,6 +58,8 @@ body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-fon
 .k-label{display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
 .k-hr{border:none;border-top:1px solid var(--k-border);margin:0;width:100%}
 .k-img{display:block;object-fit:cover}
+:where(.k-svg){display:inline-flex;align-items:center;justify-content:center;line-height:0;flex-shrink:0}
+:where(.k-unstyled){display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;margin:0;color:inherit;font:inherit;cursor:pointer;outline:none;appearance:none}
 .k-s-card{background:var(--k-surface);border:1px solid var(--k-border);border-radius:14px}
 .k-s-panel{background:var(--k-panel);border:1px solid var(--k-border);border-radius:10px}
 .k-s-subtle{background:var(--k-subtle);border-radius:8px}

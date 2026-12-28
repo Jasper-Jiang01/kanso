@@ -20,12 +20,34 @@ export interface DevtoolsOptions {
   maxSnapshots?: number;
 }
 
+export interface InspectedNodeInfo {
+  tag: string;
+  sourceLoc: string | null;
+  classes: string;
+  textPreview: string;
+}
+
 export interface DevtoolsController {
   inspect(): Record<string, { state: Record<string, unknown>; derived: Record<string, unknown> }>;
   takeSnapshot(label?: string): DevtoolsSnapshot;
   restoreSnapshot(id: number): boolean;
   snapshots: () => DevtoolsSnapshot[];
   clearSnapshots(): void;
+  lastInspected: () => InspectedNodeInfo | null;
+  inspectNode(el: Element | null): InspectedNodeInfo | null;
+}
+
+export function inspectElementSource(el: Element | null): InspectedNodeInfo | null {
+  if (!el) return null;
+  const locHost = typeof el.closest === 'function' ? el.closest('[data-k-loc]') : null;
+  const sourceLoc = locHost?.getAttribute('data-k-loc') ?? el.getAttribute('data-k-loc');
+  const rawClass = typeof el.className === 'string' ? el.className.trim() : '';
+  return {
+    tag: el.tagName.toLowerCase(),
+    sourceLoc: sourceLoc ?? null,
+    classes: rawClass,
+    textPreview: (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 48),
+  };
 }
 
 function safeClone<T>(val: T): T {
@@ -55,6 +77,7 @@ function summarizeValue(val: unknown): unknown {
 export function createDevtools(options: DevtoolsOptions): DevtoolsController {
   const max = options.maxSnapshots ?? 20;
   const snapshotsSig = createSignal<DevtoolsSnapshot[]>([]);
+  const inspectedSig = createSignal<InspectedNodeInfo | null>(null);
   let seq = 0;
 
   const inspect = () => {
@@ -134,6 +157,12 @@ export function createDevtools(options: DevtoolsOptions): DevtoolsController {
     restoreSnapshot,
     snapshots: snapshotsSig,
     clearSnapshots: () => snapshotsSig.set([]),
+    lastInspected: inspectedSig,
+    inspectNode(el: Element | null) {
+      const info = inspectElementSource(el);
+      inspectedSig.set(info);
+      return info;
+    },
   };
 }
 
@@ -147,9 +176,63 @@ export function mountDevtools(
 ): { controller: DevtoolsController; dispose: () => void } {
   const controller = createDevtools(options);
   const openSig = createSignal(Boolean(options.initiallyOpen));
+  const pickingSig = createSignal(false);
   const domCountSig = createSignal(0);
 
   const host = options.container ?? document.body.appendChild(document.createElement('div'));
+
+  // Floating visual highlight box for `Alt+Hover` or Picker mode
+  const highlightBox = document.createElement('div');
+  highlightBox.setAttribute('data-kanso-inspector-box', 'true');
+  highlightBox.style.cssText =
+    'position:fixed;pointer-events:none;z-index:9998;border:2px solid #58a6ff;background:rgba(88,166,255,0.12);border-radius:6px;display:none;transition:all 60ms ease';
+  const highlightTag = document.createElement('span');
+  highlightTag.style.cssText =
+    'position:absolute;left:0;top:-22px;background:#0f172a;color:#f8fafc;padding:2px 6px;border-radius:4px;font-family:monospace;font-size:10px;white-space:nowrap;box-shadow:0 4px 10px rgba(0,0,0,.3)';
+  highlightBox.appendChild(highlightTag);
+  document.body.appendChild(highlightBox);
+
+  const updateHighlight = (target: Element | null) => {
+    if (!target || host.contains(target) || target === highlightBox) {
+      highlightBox.style.display = 'none';
+      return;
+    }
+    const info = inspectElementSource(target);
+    const rect = target.getBoundingClientRect();
+    Object.assign(highlightBox.style, {
+      display: 'block',
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${Math.max(4, rect.width)}px`,
+      height: `${Math.max(4, rect.height)}px`,
+    });
+    highlightTag.textContent = info?.sourceLoc
+      ? `<${info.tag}> · ${info.sourceLoc}`
+      : `<${info?.tag ?? 'node'}>`;
+  };
+
+  const onDocMove = (e: MouseEvent) => {
+    if (!pickingSig() && !e.altKey) {
+      if (highlightBox.style.display !== 'none') highlightBox.style.display = 'none';
+      return;
+    }
+    updateHighlight(e.target as Element | null);
+  };
+
+  const onDocClickCapture = (e: MouseEvent) => {
+    if (!pickingSig() && !e.altKey) return;
+    const target = e.target as Element | null;
+    if (!target || host.contains(target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    controller.inspectNode(target);
+    pickingSig.set(false);
+    openSig.set(true);
+    highlightBox.style.display = 'none';
+  };
+
+  document.addEventListener('mousemove', onDocMove, true);
+  document.addEventListener('click', onDocClickCapture, true);
 
   const dispose = mount(() => {
     const root = document.createElement('aside');
@@ -184,6 +267,19 @@ export function mountDevtools(
     title.appendChild(titleText);
     _text(titleText, () => `状态图监控 · DOM 节点 ${domCountSig()}`);
 
+    const btnGroup = document.createElement('div');
+    btnGroup.style.cssText = 'display:flex;gap:6px;align-items:center';
+
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.setAttribute('data-kanso-pick-btn', 'true');
+    pickBtn.style.cssText =
+      'padding:4px 8px;border-radius:6px;border:1px solid var(--k-border,#2d3643);background:var(--k-subtle,#1c232d);color:var(--k-text,#e6edf3);font-weight:600;font-size:11px;cursor:pointer';
+    const pickText = document.createTextNode('');
+    pickBtn.appendChild(pickText);
+    _text(pickText, () => (pickingSig() ? '🎯 点击元素...' : '🎯 拾取'));
+    _on(pickBtn, 'click', () => pickingSig.set((v) => !v));
+
     const snapBtn = document.createElement('button');
     snapBtn.type = 'button';
     snapBtn.textContent = '+ 记录快照';
@@ -194,8 +290,24 @@ export function mountDevtools(
       domCountSig.set(document.getElementsByTagName('*').length);
     });
 
+    btnGroup.appendChild(pickBtn);
+    btnGroup.appendChild(snapBtn);
     header.appendChild(title);
-    header.appendChild(snapBtn);
+    header.appendChild(btnGroup);
+
+    const locBanner = document.createElement('div');
+    locBanner.style.cssText =
+      'margin:0 0 8px;padding:6px 8px;border-radius:7px;background:rgba(88,166,255,0.12);border:1px solid rgba(88,166,255,0.35);font-family:var(--k-mono,monospace);font-size:11px;display:none';
+    const locText = document.createTextNode('');
+    locBanner.appendChild(locText);
+    _text(locText, () => {
+      const info = controller.lastInspected();
+      if (!info) return '';
+      return `📍 ${info.sourceLoc ?? '无编译源码坐标 (运行态)'} · <${info.tag}> ${info.textPreview ? `"${info.textPreview}"` : ''}`;
+    });
+    createEffect(() => {
+      locBanner.style.display = controller.lastInspected() ? 'block' : 'none';
+    });
 
     const pre = document.createElement('pre');
     pre.style.cssText =
@@ -236,6 +348,7 @@ export function mountDevtools(
     });
 
     panel.appendChild(header);
+    panel.appendChild(locBanner);
     panel.appendChild(pre);
     panel.appendChild(snapList);
     root.appendChild(panel);
@@ -246,6 +359,9 @@ export function mountDevtools(
   return {
     controller,
     dispose: () => {
+      document.removeEventListener('mousemove', onDocMove, true);
+      document.removeEventListener('click', onDocClickCapture, true);
+      highlightBox.remove();
       dispose();
       if (!options.container) host.remove();
     },

@@ -93,9 +93,11 @@ export function kansoPlugin(): Plugin {
 
     configResolved(config) {
       isServe = config.command === 'serve';
+      sheet.setMinify(!isServe);
     },
 
     buildStart() {
+      sheet.clear();
       emittedKeys.clear();
       cssChunks.clear();
       perFileStats.clear();
@@ -133,7 +135,7 @@ export function kansoPlugin(): Plugin {
       if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
       if (!code.includes('@kanso/core')) return null;
 
-      const result = compileKanso(code, cleanId, sheet);
+      const result = compileKanso(code, cleanId, sheet, { devSourceLoc: isServe });
 
       const hasManualHot = code.includes('import.meta.hot');
       const isMountEntry = isServe && !hasManualHot && /\bmount\s*\(/.test(code);

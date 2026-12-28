@@ -5,9 +5,11 @@ import {
   For,
   Grid,
   Row,
+  Spacer,
   Text,
   view,
 } from '@kanso/core';
+import { sparklineDirective } from '@kanso/ui';
 import { FlowWorkspace } from '../models/workspace';
 
 export const AnalyticsView = view(FlowWorkspace, (m) =>
@@ -29,6 +31,33 @@ export const AnalyticsView = view(FlowWorkspace, (m) =>
       KpiCard('P0 紧急待办', () => `${m.metrics.urgentOpenCount} 项`, () => '需本迭代优先清零', '#ef4444'),
       KpiCard('协同审计动态', () => `${m.activities.length} 条`, () => '已同步至 localStorage', '#f59e0b')
     ),
+
+    // 1.5 Native Canvas 2D Velocity Sparkline powered by `.use(sparklineDirective)`
+    Column(
+      { gap: 8, pad: 18 },
+      Row(
+        Text('迭代燃尽与交付速率趋势 (Canvas .use 指令直连)').font(14).bold(),
+        Spacer(),
+        Badge(() => `当前达成 ${m.metrics.completionPct}%`).pill().primary().font(11)
+      ).middle(),
+      Box()
+        .as('canvas')
+        .fullWidth()
+        .height(76)
+        .use(sparklineDirective, () => ({
+          values: [
+            18,
+            24,
+            21,
+            32,
+            38,
+            Math.max(12, m.metrics.donePoints * 4),
+            Math.max(15, m.metrics.completionPct),
+          ],
+          color: '#6366f1',
+          fillOpacity: 0.2,
+        }))
+    ).card(),
 
     // 2. Workload Bars + Activity Stream
     Grid(

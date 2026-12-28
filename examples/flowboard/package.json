@@ -12,7 +12,8 @@
   "dependencies": {
     "@kanso/core": "workspace:*",
     "@kanso/devtools": "workspace:*",
-    "@kanso/router": "workspace:*"
+    "@kanso/router": "workspace:*",
+    "@kanso/ui": "workspace:*"
   },
   "devDependencies": {
     "@kanso/vite-plugin": "workspace:*"

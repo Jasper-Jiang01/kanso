@@ -44,7 +44,7 @@ function fmt(ms) {
 }
 
 console.log('==============================================================');
-console.log(' Kanso v0.3 Architecture Benchmark Suite (Node ' + process.version + ')');
+console.log(' Kanso v0.5 Architecture Benchmark Suite (Node ' + process.version + ')');
 console.log('==============================================================');
 
 // 1. Diamond Signal Graph Propagation (100,000 updates)

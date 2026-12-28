@@ -104,19 +104,38 @@ export const _style = (el: HTMLElement, prop: string, g: () => string): void =>
       : ((el.style as unknown as Record<string, string>)[prop] = String(v))
   );
 
+let rDoc: unknown;
+const hClick = (e: Event & { _k?: 1 }) => {
+  if (!e._k) {
+    e._k = 1;
+    for (
+      let n = e.target as (Node & { _kc?: EventListener; disabled?: boolean }) | null;
+      n;
+      n = n.parentNode
+    )
+      if (n._kc && !n.disabled && (n._kc(e), e.cancelBubble)) break;
+  }
+};
+
 export const _on = (el: Element, ev: string, fn: EventListener): void => {
-  el.addEventListener(ev, fn);
-  onCleanup(() => el.removeEventListener(ev, fn));
+  const t = el as Element & { _kc?: EventListener };
+  if (ev === 'click' && !t._kc) {
+    if (rDoc !== document) (rDoc = document).addEventListener?.(ev, hClick);
+    t._kc = fn;
+  } else {
+    el.addEventListener(ev, fn);
+    onCleanup(() => el.removeEventListener(ev, fn));
+  }
 };
 
 export const _input = (el: Element, fn: (value: string, e: Event) => void): void => {
+  const inp = el as HTMLInputElement;
   _on(el, 'compositionstart', () => composingSet.add(el));
   _on(el, 'compositionend', (e) => {
-    if (composingSet.delete(el)) fn((el as HTMLInputElement).value, e);
+    if (composingSet.delete(el)) fn(inp.value, e);
   });
   _on(el, 'input', (e) => {
-    if (!composingSet.has(el) && !(e as InputEvent).isComposing)
-      fn((el as HTMLInputElement).value, e);
+    if (!composingSet.has(el) && !(e as InputEvent).isComposing) fn(inp.value, e);
   });
 };
 
@@ -158,37 +177,29 @@ const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
 };
 
 export function _createSwapper(anchor: Comment) {
-  let owner: Owner | null = null;
-  let nodes: Node[] = [];
+  let o: Owner | null = null,
+    nodes: Node[] = [];
   const clear = (imm?: boolean) => {
-    if (owner || nodes.length) leaveNodes(owner, nodes, imm);
-    owner = null;
+    if (o || nodes.length) leaveNodes(o, nodes, imm);
+    o = null;
     nodes = [];
   };
   onCleanup(() => clear(true));
   return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
-    if (!fn) return;
-    let aborted = false;
-    noH(() => {
-      owner = createChildOwner(
-        undefined,
-        eh &&
-          ((e) => {
-            aborted = true;
-            clear(true);
-            eh(e);
-          })
-      );
-      try {
-        const built = runWithOwner(owner, () => toNodes(fn()));
-        if (!aborted) ins(anchor.parentNode, (nodes = built), anchor);
-      } catch (err) {
-        const cur = owner;
-        if (!eh) clear(true);
-        handleError(err, cur);
-      }
-    });
+    if (fn)
+      noH(() => {
+        let bad = 0;
+        o = createChildOwner(undefined, eh && ((e) => ((bad = 1), clear(true), eh(e))));
+        try {
+          const b = runWithOwner(o, () => toNodes(fn()));
+          if (!bad) ins(anchor.parentNode, (nodes = b), anchor);
+        } catch (err) {
+          const c = o;
+          if (!eh) clear(true);
+          handleError(err, c);
+        }
+      });
   };
 }
 
@@ -248,22 +259,18 @@ export function Match<T>(
 function computeLIS(a: Int32Array): number[] {
   const r: number[] = [],
     p = new Int32Array(a.length);
-  for (let i = 0; i < a.length; i++) {
-    const v = a[i];
-    if (v < 0) continue;
-    let lo = 0,
-      hi = r.length;
-    while (lo < hi) {
+  for (let i = 0, v: number, lo: number, hi: number; i < a.length; i++) {
+    if ((v = a[i]) < 0) continue;
+    for (lo = 0, hi = r.length; lo < hi; ) {
       const m = (lo + hi) >> 1;
-      if (a[r[m]] < v) lo = m + 1;
-      else hi = m;
+      a[r[m]] < v ? (lo = m + 1) : (hi = m);
     }
     if (lo === r.length || v < a[r[lo]]) {
       if (lo) p[i] = r[lo - 1];
       r[lo] = i;
     }
   }
-  for (let k = r.length, l = k ? r[k - 1] : -1; k--; l = p[l]) r[k] = l;
+  for (let k = r.length, l = r[k - 1]; k--; l = p[l]) r[k] = l;
   return r;
 }
 
@@ -278,17 +285,15 @@ interface ListEntry<T> {
 
 export type ReactiveItem<T> = (() => T) & (T extends object ? Readonly<T> : unknown);
 
-export const _itemProxy = <T>(sig: Signal<T>): ReactiveItem<T> =>
-  new Proxy(sig as unknown as ReactiveItem<T>, {
-    get: (t, k) => {
-      const c = t();
-      return (
-        c && typeof c === 'object' && k in (c as object)
-          ? (c as Record<PropertyKey, unknown>)
-          : (t as unknown as Record<PropertyKey, unknown>)
-      )[k];
-    },
-  });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const ih: ProxyHandler<any> = {
+  get: (t, k) => {
+    const c = t();
+    return (c && typeof c === 'object' && k in c ? c : t)[k];
+  },
+};
+
+export const _itemProxy = <T>(sig: Signal<T>): ReactiveItem<T> => new Proxy(sig, ih);
 
 export function List<T>(
   itemsFn: T[] | (() => T[]),
@@ -340,22 +345,15 @@ export function List<T>(
         const lis = computeLIS(map);
         for (let i = len - 1, li = lis.length - 1, ref: Node = anchor; i >= 0; i--) {
           const e = next[i];
-          if (map[i] >= 0 && li >= 0 && i === lis[li]) {
-            li--;
-          } else {
-            for (let m = 0; m < e.n.length; m++) parent.insertBefore(e.n[m], ref);
-          }
+          if (map[i] >= 0 && li >= 0 && i === lis[li]) li--;
+          else ins(parent, e.n, ref);
           ref = e.n[0];
         }
         old = next;
         oldMap = nextMap;
       });
 
-      onCleanup(() => {
-        old.forEach((e) => drop(e, true));
-        old = [];
-        oldMap.clear();
-      });
+      onCleanup(() => old.forEach((e) => drop(e, true)));
 
       return frag;
     },
@@ -378,7 +376,7 @@ export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Render
   });
 }
 
-type HmrElement = Element & { _kd?: () => void };
+type HmrElement = Element & { _kd?: () => void; _ke?: 1 };
 
 export function mount(
   viewInput: Renderable | (() => Renderable),
@@ -386,17 +384,12 @@ export function mount(
 ): () => void {
   const host = container as HmrElement;
   host._kd?.();
-  let disposeRoot!: () => void;
-  createRoot((dispose) => {
-    disposeRoot = () => {
-      if (host._kd === disposeRoot) host._kd = undefined;
-      dispose();
-    };
+  if (!host.isConnected && !host._ke) ((host._ke = 1), host.addEventListener('click', hClick));
+  return (host._kd = createRoot((dispose) => {
+    const fn = () => (host._kd === fn && (host._kd = undefined), dispose());
     const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
-    nodes.forEach((n) => {
-      if (n.parentNode !== container) container.appendChild(n);
-    });
+    nodes.forEach((n) => n.parentNode !== container && container.appendChild(n));
     onCleanup(() => nodes.forEach(rm));
-  });
-  return (host._kd = disposeRoot);
+    return fn;
+  }));
 }

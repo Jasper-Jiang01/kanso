@@ -18,10 +18,10 @@ export interface ScaffoldResult {
 }
 
 const MINI_LLMS_TXT = `# Kanso Project Guide for AI Agents (llms.txt)
-1. Pure TypeScript (.ts) only — NEVER use JSX (.tsx/.jsx) or HTML templates.
-2. Static values pass directly: Text('Hello').pad(16). Reactive state reads MUST wrap in an arrow function: Text(() => m.count).
-3. Keep business state in detached model({...}) graphs (src/models/*.ts); views (view(Model, (m) => ...)) run strictly once.
-4. Inside List / VirtualList, item and index are Signal getters: item().name, idx().
+1. 100% Pure TypeScript (.ts) — NEVER use JSX (.tsx/.jsx), HTML templates, or external .css files.
+2. Flat Pythonic State Graph: define plain fields (Signals), native \`get\` getters (lazy cached Derived), and methods (auto-bound batched Actions) inside \`model({ ... })\`.
+3. Conversational Views: \`view(Store, (m) => Column({ gap: 12 }, Row(Text('Title'), Spacer(), Badge(m.count)).middle(), When(m.items.length > 0, For(m.items, item => Text(item.title)))))\`.
+4. Views execute STRICTLY ONCE. Dynamic slots (\`Text(m.count)\`, \`item.title\` inside \`For\`) are auto-wrapped into O(1) Signal bindings by \`@kanso/compiler\`.
 `;
 
 function sanitizePackageName(raw: string): string {
@@ -70,6 +70,7 @@ export default defineConfig({
     return {
       '.gitignore': 'node_modules/\ndist/\n.DS_Store\n',
       'llms.txt': MINI_LLMS_TXT,
+      'README.md': `# ${name}\n\nEmbedded \`< 3 KB\` Kanso Web Component (\`<${tag}>\`) ready to drop into any React, Vue, Angular, or static HTML page.\n\n\`\`\`bash\npnpm install\npnpm dev\npnpm build\n\`\`\`\n`,
       'tsconfig.json': commonTsconfig,
       'vite.config.ts': `import { defineConfig } from 'vite';
 import { kansoPlugin } from '@kanso/vite-plugin';
@@ -122,24 +123,31 @@ export default defineConfig({
   </body>
 </html>
 `,
-      'src/widget.ts': `import { Badge, Button, Column, Row, Text, defineElement, model, view } from '@kanso/core';
+      'src/widget.ts': `import { Badge, Button, Column, Row, Spacer, Text, defineElement, model, view } from '@kanso/core';
 
-export const WidgetModel = model({ count: 0 })
-  .derived((s) => ({ doubled: () => s.count * 2 }))
-  .actions((s) => ({ inc: () => { s.count++; } }));
+export const WidgetModel = model({
+  count: 0,
+  get doubled() {
+    return this.count * 2;
+  },
+  inc() {
+    this.count++;
+  },
+});
 
 export const WidgetView = view(WidgetModel, (m) =>
-  Column({ gap: 10, pad: 16 })
-    .surface('card')
+  Column(
+    { gap: 10, pad: 16 },
+    Row(
+      Text('${name}').bold(),
+      Spacer(),
+      Badge('< 3KB Widget').primary()
+    ).middle(),
+    Text(\`Count: \${m.count} (×2 = \${m.doubled})\`).mono(),
+    Button('Increment').primary().click(m.inc)
+  )
+    .card()
     .maxWidth(320)
-    .children(
-      Row({ justify: 'between', align: 'center' }).children(
-        Text('${name}').bold(),
-        Badge('< 3KB Widget').tone('primary')
-      ),
-      Text(() => \`Count: \${m.count} (×2 = \${m.doubled})\`).mono(),
-      Button('Increment').variant('primary').onPress(m.inc)
-    )
 );
 
 defineElement('${tag}', WidgetView);
@@ -151,6 +159,7 @@ defineElement('${tag}', WidgetView);
     return {
       '.gitignore': 'node_modules/\ndist/\n.DS_Store\n',
       'llms.txt': MINI_LLMS_TXT,
+      'README.md': `# ${name}\n\nZero-dependency Edge SSR + Non-Destructive In-Place Island Hydration powered by Kanso.\n\n\`\`\`bash\npnpm install\npnpm dev\npnpm build\n\`\`\`\n`,
       'tsconfig.json': commonTsconfig,
       'vite.config.ts': viteConfig,
       'package.json': JSON.stringify(
@@ -192,22 +201,29 @@ defineElement('${tag}', WidgetView);
       'src/shared.ts': `import { Badge, Button, Column, Row, Text, model } from '@kanso/core';
 import { Island } from '@kanso/ssr';
 
-export const CounterModel = model({ hits: 1 }).actions((s) => ({
-  inc: () => { s.hits++; },
-}));
+export const CounterModel = model({
+  hits: 1,
+  inc() {
+    this.hits++;
+  },
+});
 
 export const CounterIsland = () =>
-  Row({ gap: 8, align: 'center' }).children(
-    Badge(() => \`Island Hits: \${CounterModel.hits}\`).mono(),
-    Button('+1 (In-Place Hydrated)').variant('primary').onPress(CounterModel.inc)
-  );
+  Row(
+    { gap: 8 },
+    Badge(\`Island Hits: \${CounterModel.hits}\`).mono(),
+    Button('+1 (In-Place Hydrated)').primary().click(CounterModel.inc)
+  ).middle();
 
 export const PageView = () =>
-  Column({ gap: 14, pad: 24 }).maxWidth(680).center().children(
+  Column(
+    { gap: 14, pad: 24 },
     Text('${name} — Zero-Hydration Static Hero').heading(1),
-    Text('Static subtrees ship 0 client JS; interactive islands hydrate in place on first interaction.').tone('muted'),
+    Text('Static subtrees ship 0 client JS; interactive islands hydrate in place on first interaction.').muted(),
     Island('counter', CounterIsland)
-  );
+  )
+    .maxWidth(680)
+    .center();
 `,
       'src/entry-server.ts': `import { renderSSR } from '@kanso/ssr';
 import { CounterModel, PageView } from './shared';
@@ -229,6 +245,7 @@ hydrateIslands({ counter: CounterIsland }, { strategy: 'interaction' });
   return {
     '.gitignore': 'node_modules/\ndist/\n.DS_Store\n',
     'llms.txt': MINI_LLMS_TXT,
+    'README.md': `# ${name}\n\nZero-JSX, Compile-First Kanso SPA with Signal Router and Time-Travel DevTools.\n\n\`\`\`bash\npnpm install\npnpm dev\npnpm build\n\`\`\`\n`,
     'tsconfig.json': commonTsconfig,
     'vite.config.ts': viteConfig,
     'package.json': JSON.stringify(
@@ -271,36 +288,46 @@ hydrateIslands({ counter: CounterIsland }, { strategy: 'interaction' });
 `,
     'src/models/counter.ts': `import { model } from '@kanso/core';
 
-export const CounterModel = model({ count: 0 })
-  .derived((s) => ({ doubled: () => s.count * 2 }))
-  .actions((s) => ({
-    inc: () => { s.count++; },
-    reset: () => { s.count = 0; },
-  }));
+export const CounterModel = model({
+  count: 0,
+  get doubled() {
+    return this.count * 2;
+  },
+  inc() {
+    this.count++;
+  },
+  reset() {
+    this.count = 0;
+  },
+});
 `,
-    'src/views/app.ts': `import { Badge, Button, Column, Divider, Row, Text, toggleTheme, view } from '@kanso/core';
+    'src/views/app.ts': `import { Badge, Button, Column, Divider, Row, Spacer, Text, toggleTheme, view } from '@kanso/core';
 import { Link, RouterOutlet, createRouter, route } from '@kanso/router';
 import { CounterModel } from '../models/counter';
 
 const HomePage = view(CounterModel, (m) =>
-  Column({ gap: 12, pad: 20 }).surface('card').children(
+  Column(
+    { gap: 12, pad: 20 },
     Text('Welcome to Kanso').heading(2),
-    Row({ gap: 8, align: 'center' }).children(
-      Text(() => \`Count: \${m.count}\`).bold().mono(),
-      Badge(() => \`×2 = \${m.doubled}\`).tone('primary')
-    ),
-    Row({ gap: 8 }).children(
-      Button('+1').variant('primary').onPress(m.inc),
-      Button('Reset').variant('ghost').onPress(m.reset)
+    Row(
+      { gap: 8 },
+      Text(\`Count: \${m.count}\`).bold().mono(),
+      Badge(\`×2 = \${m.doubled}\`).primary()
+    ).middle(),
+    Row(
+      { gap: 8 },
+      Button('+1').primary().click(m.inc),
+      Button('Reset').ghost().click(m.reset)
     )
-  )
+  ).card()
 );
 
 const AboutPage = view(() =>
-  Column({ gap: 8, pad: 20 }).surface('card').children(
+  Column(
+    { gap: 8, pad: 20 },
     Text('Zero JSX · Detached State Graph · < 3KB Runtime').heading(2),
-    Text('Edit src/views/app.ts to experience 100% state-preserving HMR.').tone('muted')
-  )
+    Text('Edit src/views/app.ts to experience 100% state-preserving HMR.').muted()
+  ).card()
 );
 
 const router = createRouter({
@@ -312,18 +339,25 @@ const router = createRouter({
 });
 
 export const AppView = view(() =>
-  Column({ gap: 16, pad: 24 }).maxWidth(760).center().children(
-    Row({ justify: 'between', align: 'center' }).children(
+  Column(
+    { gap: 16, pad: 24 },
+    Row(
       Text('${name}').heading(1),
-      Row({ gap: 8 }).children(
+      Spacer(),
+      Row(
+        { gap: 8 },
         Link(router, '/', 'Home'),
         Link(router, '/about', 'About'),
-        Button('Theme').onPress(() => { toggleTheme(); })
+        Button('Theme').click(() => {
+          toggleTheme();
+        })
       )
-    ),
+    ).middle(),
     Divider(),
     RouterOutlet(router)
   )
+    .maxWidth(760)
+    .center()
 );
 `,
     'src/main.ts': `import { mount } from '@kanso/core';

@@ -177,4 +177,78 @@ describe('Detached State-Graph Model', () => {
       (globalThis as Record<string, unknown>).localStorage = prevStorage;
     }
   });
+
+  it('supports Pythonic deep in-place mutations (array.push / nested item.done = true) and conversational .validate()', () => {
+    const Workspace = model({
+      profile: { name: 'Jasper', team: 'Core' },
+      tasks: [{ id: 1, title: 'Ship P0', done: false }],
+
+      get doneCount(): number {
+        return this.tasks.filter((t) => t.done).length;
+      },
+
+      addTask(title: string) {
+        // Direct Pythonic in-place `.push()` without immutable spread!
+        this.tasks.push({ id: this.tasks.length + 1, title, done: false });
+      },
+
+      toggleFirst() {
+        // Direct nested property write without `.map()`!
+        this.tasks[0].done = !this.tasks[0].done;
+      },
+    });
+
+    const seenProfile: string[] = [];
+    const seenDone: number[] = [];
+
+    createRoot((dispose) => {
+      createEffect(() => seenProfile.push(Workspace.profile.name));
+      createEffect(() => seenDone.push(Workspace.doneCount));
+
+      expect(seenProfile).toEqual(['Jasper']);
+      expect(seenDone).toEqual([0]);
+
+      Workspace.profile.name = 'Lin';
+      flushSync();
+      expect(seenProfile).toEqual(['Jasper', 'Lin']);
+      expect(seenDone).toEqual([0]); // unrelated effect did NOT re-run!
+
+      Workspace.addTask('Ship P1');
+      expect(Workspace.tasks.length).toBe(2);
+
+      Workspace.toggleFirst();
+      flushSync();
+      expect(Workspace.doneCount).toBe(1);
+      expect(seenDone).toEqual([0, 1]);
+
+      dispose();
+      Workspace.dispose();
+    });
+
+    // Conversational Form Validation `.validate({...})`
+    const Signup = model({
+      email: '',
+      age: 16,
+    }).validate({
+      email: (v) => (!v.includes('@') ? '邮箱格式不正确' : ''),
+      age: (v) => (v < 18 ? '需年满 18 周岁' : ''),
+    });
+
+    expect(Signup.isValid).toBe(false);
+    // Untouched field returns '' via `errorOf` so forms don't flash red before interaction
+    expect(Signup.errorOf('email')).toBe('');
+    expect(Signup.errors.email).toBe('邮箱格式不正确');
+
+    // `touch()` marks all fields touched and returns `false` when invalid
+    expect(Signup.touch()).toBe(false);
+    expect(Signup.errorOf('email')).toBe('邮箱格式不正确');
+    expect(Signup.errorOf('age')).toBe('需年满 18 周岁');
+
+    Signup.email = 'dev@kanso.dev';
+    Signup.age = 22;
+    expect(Signup.isValid).toBe(true);
+    expect(Signup.errorOf('email')).toBe('');
+    expect(Signup.touch()).toBe(true);
+    Signup.dispose();
+  });
 });

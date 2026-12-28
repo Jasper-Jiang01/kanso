@@ -5,12 +5,12 @@
 <br />
 
 [![CI](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml/badge.svg)](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml)
-![Core Runtime](https://img.shields.io/badge/核心运行时-2.98%20KB%20gzip-10b981)
+![Core Runtime](https://img.shields.io/badge/核心运行时-2.99%20KB%20gzip-10b981)
 ![Compiler](https://img.shields.io/badge/编译器-Rust%20Oxc%20静态蒸发-6366f1)
 ![Zero JSX](https://img.shields.io/badge/代码风格-Python%20说话式纯%20TS-3b82f6)
 [![License: MIT](https://img.shields.io/badge/开源协议-MIT-f59e0b.svg)](./LICENSE)
 
-[English](./README.md) · **简体中文** · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
+[English](./README.md) · **简体中文** · [在线实时编译演练场](https://jasper-jiang01.github.io/kanso/) · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
 
 </div>
 
@@ -24,7 +24,7 @@
 2. **业务状态被囚禁在“视觉组件树”中**：把状态塞进 UI 函数导致“状态一变、组件重跑”，进而衍生出 `useState / useMemo / useCallback / useEffect` 依赖数组失控、闭包过期、`<Context.Provider>` 层层套娃，最后又不得不引入外部状态库把状态从组件树里“抢救”出来。
 3. **让用户的浏览器替编译器背负运行时税**：在客户端塞入 40 KB+ 的虚拟 DOM Diff、Fiber 调度器与合成事件层，每次局部数据跳动都要重新构造对象树做比对。
 
-**Kanso（简素）** 彻底跳出了这条同质化路线：将 **Python“说话式”的简洁直觉**、**独立于 UI 的扁平信号状态图（State-Graph First）** 与 **基于 Rust `oxc-parser` 的构建期静态蒸发（AOT Evaporation）** 融为一体——在保持完整工程能力的同时，将核心运行时压缩到了 **`2.98 KB`（gzip）**。
+**Kanso（简素）** 彻底跳出了这条同质化路线：将 **Python“说话式”的简洁直觉**、**独立于 UI 的扁平信号状态图（State-Graph First）** 与 **基于 Rust `oxc-parser` 的构建期静态蒸发（AOT Evaporation）** 融为一体——在保持完整工程能力的同时，将核心运行时压缩到了 **`2.99 KB`（gzip）**。
 
 ---
 
@@ -53,11 +53,14 @@ export const TodoStore = model({
   },
   add() {
     if (!this.draft.trim()) return;
-    this.items = [{ id: Date.now(), title: this.draft.trim(), done: false, originHours: 2 }, ...this.items];
+    // Python 式深层直接变更 —— 无需 [...this.items] 浅拷贝样板！
+    this.items.unshift({ id: Date.now(), title: this.draft.trim(), done: false, originHours: 2 });
     this.draft = '';
   },
   toggle(id: number) {
-    this.items = this.items.map((i) => (i.id === id ? { ...i, done: !i.done } : i));
+    // 惰性深层代理直接靶向触发叶子 Signal 的 O(1) 更新！
+    const hit = this.items.find((i) => i.id === id);
+    if (hit) hit.done = !hit.done;
   },
 }).persist('kanso-todos-v1'); // 一行代码自动双向同步 localStorage！
 
@@ -110,6 +113,105 @@ _text(_n0, () => `剩余 ${m.remaining} 项`);
 
 ---
 
+## React vs. Kanso：实现同一个“防竞态异步搜索卡片”
+
+以业务中最常见的“输入触发异步搜索（自动取消过期请求、无闭包过期、无内存泄漏）”为例，直观对比两者的心智负担与运行时成本：
+
+<table>
+<tr>
+<th width="50%">React (~42 KB gzip · JSX + CSS 文件 + useEffect)</th>
+<th width="50%">Kanso (2.98 KB gzip · 100% 纯 TypeScript)</th>
+</tr>
+<tr>
+<td>
+
+```tsx
+// SearchCard.tsx（还需额外维护 SearchCard.module.css）
+import { useState, useEffect } from 'react';
+import styles from './SearchCard.module.css';
+
+export function SearchCard() {
+  const [query, setQuery] = useState('kanso');
+  const [data, setData] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    fetch(`/api/pkg?q=${query}`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((res) => {
+        if (!ctrl.signal.aborted) {
+          setData(res);
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!ctrl.signal.aborted) {
+          setError(err);
+          setLoading(false);
+        }
+      });
+
+    return () => ctrl.abort();
+  }, [query]); // 每次敲键盘都会整组件重执行 + VDOM Diff
+
+  return (
+    <div className={styles.card}>
+      <input
+        className={styles.input}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {loading && <span className={styles.badge}>加载中…</span>}
+      {error && <p className={styles.err}>{error.message}</p>}
+      {!loading && !error && data.map((p) => <p key={p}>{p}</p>)}
+    </div>
+  );
+}
+```
+
+</td>
+<td>
+
+```ts
+// search.ts —— 零 JSX、零 .css 文件、零 useEffect！
+import { Badge, Column, For, Input, Match, Text, model, view } from '@kanso/core';
+
+export const SearchStore = model({
+  query: 'kanso',
+  setQuery(q: string) { this.query = q; },
+}).resource('results', (s) => s.query, (q, { signal }) =>
+  // 内置 AbortSignal 自动中断上一次未完成请求！
+  fetch(`/api/pkg?q=${q}`, { signal }).then((r) => r.json())
+);
+
+export const SearchCard = view(SearchStore, (m) =>
+  Column(
+    { gap: 10, pad: 16 },
+    Input().value(m.query).onInput(m.setQuery),
+    Match(m.results, {
+      loading: () => Badge('加载中…').primary(),
+      error: (e) => Text(e.message).danger(),
+      ready: (list: string[]) => For(list, (pkg) => Text(pkg).mono()),
+    })
+  ).card()
+);
+```
+
+* **`SearchStore`** 完全不依赖 DOM，可在 Node 中 `0ms` 直接跑单测。
+* **`SearchCard`** 全局**只执行一次**，打字绝不重跑视图、绝不比对虚拟 DOM。
+* **`.card()` 与 `{ gap: 10, pad: 16 }`** 在构建期直接蒸发为去重原子 CSS。
+
+</td>
+</tr>
+</table>
+
+---
+
 ## 核心架构设计（四大差异化支柱）
 
 ```mermaid
@@ -121,7 +223,7 @@ flowchart LR
     OXC --> WALK["预解析 O(1) _walk() 节点指针"]
   end
 
-  subgraph Run["运行时 · @kanso/core/runtime (2.98 KB gzip)"]
+  subgraph Run["运行时 · @kanso/core/runtime (2.99 KB gzip)"]
     MODEL["脱离 DOM 的独立状态图 · model()"] -->|"Push-Pull 无闪烁信号"| SLOTS["靶向 Text / Attr / LIS 列表更新"]
     TPL -->|"cloneNode(true)"| DOM["持久真实的原生 DOM"]
     WALK --> SLOTS
@@ -132,25 +234,32 @@ flowchart LR
 ### 1. Python 式的“说话式”纯 TS 表达（Zero JSX · Zero CSS Files）
 * **说人话，不说标签与配置黑话**：用 `When(条件, 界面, 否则?)`、`For(列表, item => ...)`、`Row(左, Spacer(), 右)`、`.between()`、`.middle()`、`.card()`、`.pill()`、`.muted()`、`.strike()`、`.autofocus()`、`.draggable()`、`.onDrop()` 直接描述意图，编译期 100% 静态蒸发为零额外体积。
 * **编译期自动响应式兜底**：`Text(m.count)`、`.bg(m.active ? '#ff5000' : 'transparent')`、`For` 内部的 `item.title` 在编译期自动包裹为信号订阅，**无需手写满屏 `() =>` 与 `item()` 空括号**。
-* **伪类、响应式断点与全属性 `.css({...})` 原子蒸发**：`.hover({...})`、`.focus({...})`、`.sm()/.md()/.lg()` 与强类型逃生舱 `.css({ position: 'fixed', transform: '...' })` 在构建期自动提取为去重原子 CSS，彻底告别样式文件切屏与类名冲突。
+* **伪类、暗黑主题、容器查询、关键帧动画与短哈希压缩**：`.hover({...})`、`.dark({...})`、`.sm()/.md()/.lg()`、`.container()` + `.cq(480, {...})`、纯 TS `keyframes()` + `.animate()` 与强类型 `.css({...})` 在构建期自动提取为去重原子 CSS（生产构建自动压缩为 `_k0, _k1` 极短哈希类名）；模块内无参纯子视图自动内联融合进父级 `<template>`。
 
 ### 2. 状态图优先，视图只是无状态一次性投影（State-Graph First）
-* **扁平 `model({...})` 统一全局与局部状态**：像写普通对象一样定义字段、`get` 计算属性（支持任意顺序 `this` 互读与惰性缓存）和动作方法（自动绑定 `this` 并 `batch` 批处理）；内置带 `AbortSignal` 自动取消旧请求的 `.resource()` 异步状态机与 `.persist()` 本地持久化。
+* **扁平 `model({...})` + 惰性深层变更代理 + 说话式校验**：不仅顶层字段是信号，嵌套对象与数组同样支持 Python 式直接变更（`this.items.push(...)`、`this.items[0].done = true` 直接触发 $O(1)$ 局部更新，告别 `.map()` 浅拷贝心智负担）；内置 `.validate({ field: fn })` 响应式表单校验（`errors / isValid / errorOf / touch`）、带 `AbortSignal` 自动取消旧请求的 `.resource()` 异步状态机与 `.persist()` 本地持久化。
 * **局部实例与零 `<Provider>` 依赖共享**：全局共享直接导出 `model({...})`；组件内独立局部状态直接调用 `const local = Draft.create()`；跨深层视图共享直接用 `Owner` 所有权树上的 `createToken / provide / inject`，**零额外包装 DOM 节点**。
 * **天然支持 100% 状态保留 HMR 与 `@kanso/devtools` 时间旅行回滚**。
 
-### 3. 拥抱现代浏览器原生能力（Platform-First）
-* 原生顶层 `<dialog>`（`Dialog`）与 Popover API（`Popover`）、**内置中文拼音输入法（CJK IME）防打断保护**、View Transitions 视图过渡、Promise 协同退场动画（`onExit`）、**自动兜底 `dragover preventDefault` 的零踩坑原生拖拽**、直连 ECharts/Monaco/Canvas 等原生生态的 `.ref(el => ...)`，以及一行导出 `< 3 KB` 标准 Web Component 的 `defineElement()`。
+### 3. 原生生态万能指令桥 `.use()` 与 `@kanso/ui` 官方组件套件
+* **`.use(directive, options?)` 零适配层直连**：无需等待“Kanso 版封装包”，一行 `.use()` 将 ECharts、Canvas 2D、Monaco、WebGL、Observer 等任意原生 JS 生态直接接入 Kanso 信号响应式更新与 `Owner` 自动销毁树。
+* **`@kanso/ui` 零依赖无头与空间组件库（`4.72 KB` gzip，支持按需 Tree-Shaking）**：内置 WAI-ARIA 键盘无障碍 `Tabs`、原生 `<dialog>` 侧滑抽屉 `Drawer`、可搜索下拉 `Combobox`、`Tooltip`、拖拽排序 `SortableList`、基于 Fenwick 树 $O(\log N)$ 前缀和的 10 万行可变行高虚拟列表 `DynamicVirtualList` 与高清 Canvas 趋势图指令 `sparklineDirective`。
+* **DevTools `Alt+Click` 视觉元素源码溯源**：按住 `Alt` 点击页面任意 DOM 元素（或开启 `🎯 拾取`），即可直接定位到生成该元素的 `.ts` 源码文件与行号（`data-k-loc`）。
 
-### 4. 零外部依赖流式 Edge SSR 与原地无损水合（`@kanso/ssr`）
-* 无需 `jsdom`/`happy-dom`，在 Node.js 或边缘 Worker 中达 **~80,000 页/秒** 渲染吞吐，并通过 `AsyncLocalStorage`（`renderSSRAsync`）保障高并发请求隔离。
+### 4. 零外部依赖乱序流式 Edge SSR 与原地无损水合（`@kanso/ssr`）
+* 无需 `jsdom`/`happy-dom`，在 Node.js 或边缘 Worker 中达 **~80,000 页/秒** 渲染吞吐，支持 `AsyncLocalStorage` 并发隔离（`renderSSRAsync`）以及 **乱序异步流式传输（`AsyncBoundary` + `renderToStreamAsync`）**——首字节秒出静态骨架，慢接口不阻塞快接口优先推送上屏。
 * **原地无损岛屿水合（`Island` / `hydrateIslands`）**：客户端水合不清空、不重建服务端 DOM 节点，保留输入框焦点并自动重放脚本加载前的首次点击事件。
 
 ---
 
-## 仓库内置两大真实生产级实战案例
+## 在线实时编译演练场 & 生产级实战案例
 
-以下两个跨度极大的完整应用均在仓库 `examples/` 下，**100% 纯 `.ts` 编写，零 `.tsx`、零 `.html` 模板、零 `.css` 文件、零手写 `<style>` 标签**：
+以下演练场与完整实战应用均在仓库 `examples/` 下，**100% 纯 `.ts` 编写，零 `.tsx`、零 `.html` 模板、零 `.css` 文件、零手写 `<style>` 标签**：
+
+### 0. 三栏实时 AOT 编译演练场（`examples/playground`）
+直接在浏览器左栏编辑纯 TypeScript 代码，`@kanso/compiler/browser` 会在 `< 5 ms` 内将其静态蒸发为右栏的原生 `<template>`、`_walk()` 指针与原子 CSS，同时在中栏提供真实交互预览与一键状态时间旅行回滚。
+* **在线体验**：[https://jasper-jiang01.github.io/kanso/](https://jasper-jiang01.github.io/kanso/) *（GitHub Pages 自动构建部署）*
+* **本地启动**：`pnpm dev:playground`
 
 ### 1. 简流 FlowBoard（`examples/flowboard`）—— Linear / 飞书项目级 B2B 敏捷协同工作台
 涵盖 `@kanso/router` 多路由切换、四列看板跨列原生拖拽、每列独立局部状态（`ColumnQuickDraft.create()`）快捷建单、列表行内双击原地重命名与多选批量流转、`⌘K` 全局键盘命令面板、实时负载可视化与 `localStorage` 自动持久化。
@@ -174,25 +283,40 @@ pnpm --filter @kanso/taobao dev
 
 | 包 / 入口 | 核心职责 | Gzip | Brotli |
 | :--- | :--- | ---: | ---: |
-| **`@kanso/core/runtime`** | **AOT 编译目标核心运行时（Push-Pull 信号、LIS `List`、中文 IME 保护、水合游标）** | **2.98 KB** | **2.74 KB** |
-| `@kanso/core/model` | 脱离 DOM 的扁平状态图、`AbortSignal` 异步资源与 `.persist()` 持久化 | **1.97 KB** | **1.82 KB** |
-| `@kanso/core/virtual` | 10 万行级模运算槽位池化虚拟列表（`VirtualList`） | **0.99 KB** | **0.89 KB** |
+| **`@kanso/core/runtime`** | **AOT 编译目标核心运行时（零分配信号内核、全局点击事件委托、LIS `List`、中文 IME 保护）** | **2.99 KB** | **2.74 KB** |
+| `@kanso/core/model` | 脱离 DOM 的扁平状态图、惰性深层代理、`.validate()` 表单校验、`AbortSignal` 资源与 `.persist()` | **2.81 KB** | **2.60 KB** |
+| `@kanso/core/virtual` | 10 万行级模运算槽位池化定高虚拟列表（`VirtualList`） | **0.99 KB** | **0.89 KB** |
+| `@kanso/ui` | 官方无头与空间组件库（`Tabs`、`Drawer`、`Combobox`、`Tooltip`、`SortableList`、Fenwick 可变行高 `DynamicVirtualList`） | **4.72 KB** | **4.24 KB** |
 | `@kanso/router` | 类型安全信号路由（`:params` 自动推导、`lazy` 分割、`preload`、View Transitions） | **1.90 KB** | **1.70 KB** |
-| `@kanso/devtools` | 实时状态图监控悬浮窗 + 多快照时间旅行回滚（Time-Travel） | **1.96 KB** | **1.66 KB** |
+| `@kanso/devtools` | 实时状态图监控悬浮窗 + `Alt+Click` 视觉源码拾取溯源 + 多快照时间旅行回滚 | **2.90 KB** | **2.49 KB** |
 | `@kanso/testing` | 无 DOM 状态图测试底座 `testModel` + 零 `act()` 视图测试工具 `mountTest` | **0.88 KB** | **0.75 KB** |
-| `@kanso/ssr` | 零依赖服务端渲染、并发安全 `renderSSRAsync`、流式输出与原地无损 `Island` 水合 | **4.15 KB** | **3.74 KB** |
+| `@kanso/ssr` | 零依赖服务端渲染、乱序流式 `renderToStreamAsync` 与原地无损 `Island` 水合 | **5.04 KB** | **4.56 KB** |
 
 ### 可复现架构基准压测（`pnpm bench`，Node v26）
 
 | 压测场景 | 实测数据 | 架构原因 |
 | :--- | :--- | :--- |
 | **1,000 格高频行情跳动（5% 变化：VDOM vs Kanso）** | **69.7 µs vs 418.9 µs（快 6.0×）** | $O(\Delta)$ 靶向直改 `Text.data` vs $O(N)$ 虚拟树比对 |
-| **菱形信号无闪烁同步传播（100,000 次）** | **1,950,000+ ops/sec**（~0.51 µs/次） | `A → B, C → D` Push-Pull 单次精确收敛 |
+| **菱形信号无闪烁同步传播（100,000 次）** | **5,180,000+ ops/sec**（~0.19 µs/次） | 游标化零内存分配依赖校验，`A → B, C → D` 单次精确收敛 |
 | **100,000 行 `VirtualList` 首次挂载** | **1.97 ms**（仅创建 14 个池化 DOM 行） | 模运算固定槽位池复用 + GPU `translateY` |
 | **100,000 行 `VirtualList` 大跨度滚动帧** | **74.9 µs / 帧** | 仅占 120Hz 单帧预算（8.33 ms）的不到 1% |
 | **1,000 行列表内单行 $O(1)$ 靶向更新** | **69.4 µs / 次** | 行级 `ReactiveItem<T>` 代理跳过列表级 Diff |
 | **1,000 行 LIS 整体倒序重排** | **3.88 ms** | 最长递增子序列 100% 复用既有 DOM 节点 |
 | **`@kanso/ssr` 服务端 `renderToString` 吞吐** | **79,600+ 页/秒**（12.6 µs/页） | 极简服务端 DOM，零 `jsdom` 开销 |
+
+---
+
+## 最佳切入场景与诚实的架构取舍（Trade-Offs）
+
+### 3 种零风险渐进落地方式
+1. **嵌入式 `< 3 KB` 微件 / SDK / 浏览器插件（`--template widget`）**：通过 `defineElement('my-widget', MyView)` 一行导出为标准 Web Component，**无需重写老项目**，即可零样式冲突地直接嵌入现有的 React、Vue、Angular 或静态页面，告别 40 KB+ 运行时税。
+2. **高频实时看板与 10 万行级大表格**：专门攻克虚拟 DOM 掉帧重灾区——金融/监控高频跳动面板（`69.7 µs` 靶向更新）、AI 多路流式输出界面以及 `VirtualList`（10 万行仅维护 14 个池化 DOM 节点）。
+3. **全新纯 TS 单页应用与边缘流式 SSR（`--template spa` / `--template ssr`）**：一套 `.ts` 语言打通脱离 UI 的可测状态图、类型安全路由与 `~80,000 页/秒` 零依赖边缘渲染。
+
+### 什么情况下【不建议】选择 Kanso？
+* **团队重度依赖现成 React 专属重型组件库**（如大型后台强绑 Ant Design / MUI 复杂套件），且不希望通过 Web Component 或 `.ref()` 桥接。
+* **必须兼容 ES2022 之前的老旧浏览器**：Kanso 刻意抛弃历史兼容包袱，直接建立在现代常青浏览器原生能力（`<template>`、`<dialog>`、Popover API、CSS Variables）之上。
+* **团队更偏爱传统 HTML+CSS 分离写法**：Kanso 用类似 SwiftUI / Python 的纯 TS 空间组合替代了尖括号标签与外部样式表。
 
 ---
 
@@ -215,11 +339,12 @@ git clone https://github.com/Jasper-Jiang01/kanso.git
 cd kanso
 pnpm install
 
+pnpm dev:playground                # 启动三栏实时 AOT 编译演练场 (http://localhost:5195)
 pnpm --filter @kanso/flowboard dev # 启动「简流 FlowBoard」敏捷协同工作台 (http://localhost:5190)
 pnpm --filter @kanso/taobao dev    # 启动「淘宝商城」完整实战还原案例 (http://localhost:5188)
 pnpm dev                           # 启动 VDOM vs Kanso 同屏竞技场与 10 万行虚拟列表工作台
 
-pnpm test                          # 运行全部 49 项单元、编译器、路由、SSR、HMR 测试套件
+pnpm test                          # 运行全部 60 项单元、编译器、UI 组件、路由、SSR、HMR 测试套件
 pnpm size                          # 测量并校验 < 3 KB 核心运行时体积红线
 pnpm bench                         # 运行可复现架构性能压测
 ```

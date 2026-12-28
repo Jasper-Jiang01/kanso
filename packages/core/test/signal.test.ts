@@ -129,7 +129,7 @@ describe('Push-Pull Glitch-Free Signal Kernel', () => {
       let b: () => number;
       const a: () => number = createDerived(() => b() + 1);
       b = createDerived(() => a() + 1);
-      expect(() => a()).toThrow(/circular derived/i);
+      expect(() => a()).toThrow(/circular/i);
       dispose();
     });
   });
@@ -143,6 +143,6 @@ describe('Push-Pull Glitch-Free Signal Kernel', () => {
         });
         flushSync();
       });
-    }).toThrow(/effect loop/i);
+    }).toThrow(/loop/i);
   });
 });

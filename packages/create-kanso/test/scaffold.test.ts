@@ -14,8 +14,11 @@ describe('create-kanso Project Scaffolder (spa, widget, ssr)', () => {
       const spa = scaffoldKansoProject({ targetDir: spaDir, template: 'spa' });
       expect(spa.projectName).toBe('my-spa');
       expect(existsSync(join(spaDir, 'llms.txt'))).toBe(true);
+      expect(existsSync(join(spaDir, 'README.md'))).toBe(true);
       expect(existsSync(join(spaDir, 'src/models/counter.ts'))).toBe(true);
       expect(existsSync(join(spaDir, 'src/views/app.ts'))).toBe(true);
+      const spaModel = readFileSync(join(spaDir, 'src/models/counter.ts'), 'utf8');
+      expect(spaModel).toContain('get doubled()');
 
       // Refuses overwriting non-empty directory without force
       expect(() => scaffoldKansoProject({ targetDir: spaDir, template: 'spa' })).toThrow(

@@ -199,4 +199,67 @@ describe('@kanso/ssr Server Renderer, Streaming, State Hydration & Islands', () 
     reqBob.dispose();
     UserBlueprint.dispose();
   });
+
+  it('streams initial shell immediately and flushes AsyncBoundary chunks out-of-order (fast before slow)', async () => {
+    const { AsyncBoundary, renderToStreamAsync } = await import('../src/index');
+
+    const slowPromise = new Promise<string>((resolve) =>
+      setTimeout(() => resolve('SlowRecommendations'), 45)
+    );
+    const fastPromise = new Promise<string>((resolve) =>
+      setTimeout(() => resolve('FastUserStats'), 10)
+    );
+
+    const stream = renderToStreamAsync(() =>
+      Column(
+        Text('Instant Shell Header'),
+        AsyncBoundary(slowPromise, {
+          fallback: () => Text('Loading Slow...'),
+          render: (data) => Badge(data),
+        }),
+        AsyncBoundary(fastPromise, {
+          fallback: () => Text('Loading Fast...'),
+          render: (data) => Badge(data),
+        })
+      )
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+
+    // 1st chunk: instant shell + fallbacks + $KB swapper
+    expect(chunks.length).toBe(3);
+    expect(chunks[0]).toContain('Instant Shell Header');
+    expect(chunks[0]).toContain('Loading Slow...');
+    expect(chunks[0]).toContain('Loading Fast...');
+
+    // 2nd chunk: FastUserStats (10ms) arrives BEFORE SlowRecommendations (45ms)!
+    expect(chunks[1]).toContain('FastUserStats');
+    expect(chunks[2]).toContain('SlowRecommendations');
+
+    // Execute the streamed HTML + $KB inline swap logic in DOM to verify end-to-end replacement!
+    const host = document.createElement('div');
+    host.innerHTML = chunks.join('');
+    const kbSwap = (id: string, tplId: string) => {
+      const h = host.querySelector(`[data-k-async="${id}"]`);
+      const p = host.querySelector(`#${tplId}`) as HTMLTemplateElement | null;
+      if (h && p) {
+        h.replaceWith(...p.content.childNodes);
+        p.remove();
+      }
+    };
+    kbSwap('kb_2', '__kb_tpl_kb_2');
+    kbSwap('kb_1', '__kb_tpl_kb_1');
+
+    expect(host.textContent).toContain('Instant Shell Header');
+    expect(host.textContent).toContain('FastUserStats');
+    expect(host.textContent).toContain('SlowRecommendations');
+    expect(host.textContent).not.toContain('Loading');
+  });
 });

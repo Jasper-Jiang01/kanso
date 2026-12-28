@@ -31,14 +31,19 @@ export const OrderModel = model({
     return this.qty * 120;
   },
 
-  // Native methods -> auto-bound `this` & auto-batched Signal mutations
+  // Native methods -> auto-bound `this`, auto-batched, AND support direct deep mutations (`this.items.push(...)`, `item.done = true`)!
   inc() {
     this.qty++;
   },
   setItem(id: string) {
     this.itemId = id;
   },
-}).resource('item', (s) => s.itemId, async (id, { signal }) => {
+})
+  .validate({
+    qty: (v) => (v >= 1 ? null : 'Quantity must be at least 1'),
+  })
+  .persist('order-draft-v1')
+  .resource('item', (s) => s.itemId, async (id, { signal }) => {
   const r = await fetch(`/api/items/${id}`, { signal });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json() as Promise<{ name: string; stock: number }>;
@@ -54,7 +59,8 @@ export const OrderModel = model({
 - Chained Modifiers:
   - Spacing/Size: `.gap(n)`, `.pad(n)`, `.padX(n)`, `.padY(n)`, `.width(v)`, `.height(v)`, `.maxWidth(v)`, `.maxHeight(v)`, `.size(v)`, `.grow()`, `.center()`, `.scrollY()`
   - Visual Tokens: `.surface('card'|'panel'|'subtle'|'elevated')`, `.tone('default'|'muted'|'primary'|'danger'|'success' | (() => ...))`, `.variant('primary'|'secondary'|'ghost'|'danger')`, `.radius(n)`, `.round('full')`, `.border()`, `.font(px)`, `.bold()`, `.mono()`, `.tabular()`, `.heading(1|2|3)`
-  - Interactive & Responsive (AOT Atomic CSS): `.hover({ bg, color, borderColor, opacity, scale, translateY })`, `.focus({...})`, `.active({...})`, `.sm({ cols, gap, pad, direction, hide })`, `.md({...})`, `.lg({...})`
+  - Interactive, Theme, Container Queries & Keyframes (AOT Atomic CSS): `.hover({ bg, color, fg, borderColor, opacity, scale, translateY })`, `.focus({...})`, `.active({...})`, `.dark({...})`, `.sm({ cols, gap, pad, direction, hide })`, `.md({...})`, `.lg({...})`, `.container(name?)`, `.cq(480, { cols, gap, ... })`, `keyframes('pulse', { from: {...}, to: {...} })` + `.animate(...)`
+  - Universal DOM Ecosystem Directive Bridge: `.use(myDirective, reactiveOpts)` (`DomDirective<El, Opts> = (el, initial) => ({ update?(next), destroy?() })`) for zero-adapter integration of ECharts, Canvas, Monaco, WebGL, Observers
   - Universal Type-Safe CSS Escape Hatch: `.css({ position: 'fixed', top: 58, transform: 'translateX(-50%)', textDecoration: 'line-through', '--my-var': '12px' })` (static values evaporate into atomic CSS rules; dynamic expressions compile to $O(1)$ `_style` Signal bindings)
   - Form & A11y: `.name('field')`, `.type('submit'|'email'|...)`, `.placeholder('...')`, `.rows(3)`, `.value(s.val)`, `.checked(s.ok)`, `.disabled(s.busy)`, `.aria('label', '...')`, `.as('section'|'nav'|'main')`
   - Events: `.onPress((e) => ...)`, `.onInput((value, e) => ...)` (CJK IME-safe), `.onChange((value, checked, e) => ...)`, `.onSubmit((formData, e) => ...)` (auto `preventDefault`), `.onKeyDown((e) => ...)`
@@ -93,7 +99,9 @@ const router = createRouter({
 });
 ```
 
-- SSR & Islands: `renderToString(AppView)`, `renderSSR(AppView, { models })`, `renderToStream(chunks)`, `Island('counter', CounterView)`, `hydrate(AppView, root)`, `hydrateIslands({ counter: CounterView }, { strategy: 'interaction' })` (In-place DOM adoption + first-click replay).
+- **Official Headless & Spatial UI Package (`@kanso/ui`)**:
+  - `Tabs({ active, onChange, items })`, `Drawer({ open, onClose, title, side, content })`, `Combobox({ value, onChange, options })`, `Tooltip(label, trigger)`, `SortableList({ items, key, onReorder, renderItem })`, `DynamicVirtualList({ items, estimatedItemHeight, height, renderItem })` (100k variable-height rows via Fenwick tree), `sparklineDirective`, `clickOutsideDirective`.
+- SSR & Islands: `renderToString(AppView)`, `renderSSR(AppView, { models })`, `renderSSRAsync(AppView, { models, provide })`, `renderToStream(chunks)`, `AsyncBoundary(promiseOrResource, { fallback, render })` + `renderToStreamAsync(AppView)` (out-of-order async streaming), `Island('counter', CounterView)`, `hydrate(AppView, root)`, `hydrateIslands({ counter: CounterView }, { strategy: 'interaction' })`.
 
 ## 4. Zero-DOM Node Unit Testing Pattern (For AI Verification)
 

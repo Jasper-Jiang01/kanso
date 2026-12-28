@@ -44,7 +44,9 @@ body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-fon
 export interface StateStyleSpec {
   bg?: string;
   color?: string;
+  fg?: string;
   borderColor?: string;
+  shadow?: string;
   opacity?: number;
   scale?: number;
   translateY?: number | string;
@@ -79,10 +81,21 @@ function toCssSize(v: number | string): string {
 const BASE_PRIMITIVE_CLASSES = new Set([
   '_col', '_row', '_stack', '_grid', '_box', '_text', '_badge', '_btn',
   '_input', '_textarea', '_select', '_checkbox', '_label', '_hr', '_img',
+  '_svg', '_unstyled',
+]);
+
+const PRESERVED_CLASSES = new Set([
+  ...BASE_PRIMITIVE_CLASSES,
+  '_v_primary', '_v_secondary', '_v_ghost', '_v_danger', 'k-group',
 ]);
 
 export function formatAtomicRule(cls: string, body: string): string {
-  if (body.startsWith('@media') || body.startsWith('.') || body.startsWith(':where(')) {
+  if (
+    body.startsWith('@') ||
+    body.startsWith('.') ||
+    body.startsWith('[') ||
+    body.startsWith(':where(')
+  ) {
     return `${body}\n`;
   }
   if (BASE_PRIMITIVE_CLASSES.has(cls)) {
@@ -112,6 +125,9 @@ const STATIC_RULES: Record<string, string> = {
   _label: 'display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer',
   _hr: 'border:none;border-top:1px solid var(--k-border);margin:0;width:100%',
   _img: 'display:block;object-fit:cover',
+  _svg: 'display:inline-flex;align-items:center;justify-content:center;line-height:0;flex-shrink:0',
+  _unstyled:
+    'display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;padding:0;margin:0;color:inherit;font:inherit;cursor:pointer;outline:none;appearance:none',
   _s_card: 'background:var(--k-surface);border:1px solid var(--k-border);border-radius:14px',
   _s_panel: 'background:var(--k-panel);border:1px solid var(--k-border);border-radius:10px',
   _s_subtle: 'background:var(--k-subtle);border-radius:8px',
@@ -153,12 +169,50 @@ const STATIC_RULES: Record<string, string> = {
 
 export class AtomicCssSheet {
   private rules = new Map<string, string>();
+  private hashMap = new Map<string, string>();
+  private hashSeq = 0;
+  private minify = false;
+
+  constructor(opts?: { minify?: boolean }) {
+    if (opts?.minify) this.minify = true;
+  }
+
+  setMinify(enabled: boolean): void {
+    this.minify = enabled;
+  }
+
+  clear(): void {
+    this.rules.clear();
+    this.hashMap.clear();
+    this.hashSeq = 0;
+  }
+
+  private resolveClass(logicalName: string): string {
+    if (!this.minify || PRESERVED_CLASSES.has(logicalName) || logicalName.startsWith('@')) {
+      return logicalName;
+    }
+    let short = this.hashMap.get(logicalName);
+    if (!short) {
+      short = `_k${(this.hashSeq++).toString(36)}`;
+      this.hashMap.set(logicalName, short);
+    }
+    return short;
+  }
 
   addRaw(className: string, body: string): string {
-    if (!this.rules.has(className)) {
-      this.rules.set(className, body);
+    const cls = this.resolveClass(className);
+    if (!this.rules.has(cls)) {
+      this.rules.set(cls, body);
     }
-    return className;
+    return cls;
+  }
+
+  addKeyframes(name: string, framesBody: string): string {
+    const ruleKey = `@kf:${name}`;
+    if (!this.rules.has(ruleKey)) {
+      this.rules.set(ruleKey, `@keyframes ${name}{${framesBody}}`);
+    }
+    return name;
   }
 
   addStatic(className: string): string {
@@ -243,25 +297,93 @@ export class AtomicCssSheet {
   shadow(v: string): string {
     return this.addRaw(`_sd_${sanitizeToken(v)}`, `box-shadow:${v}`);
   }
+  transition(v: string): string {
+    return this.addRaw(`_tr_${sanitizeToken(v)}`, `transition:${v}`);
+  }
   customCss(kebabProp: string, val: string): string {
     return this.addRaw(
       `_cs_${sanitizeToken(kebabProp)}_${sanitizeToken(val)}`,
       `${kebabProp}:${val}`
     );
   }
+  animate(v: string): string {
+    return this.addRaw(`_an_${sanitizeToken(v)}`, `animation:${v}`);
+  }
+  container(name?: string): string {
+    const tag = name ? `_ct_${sanitizeToken(name)}` : '_ct_inline';
+    const decl = name
+      ? `container-type:inline-size;container-name:${name}`
+      : 'container-type:inline-size';
+    return this.addRaw(tag, decl);
+  }
 
   pseudoState(pseudo: 'hover' | 'focus' | 'active', spec: StateStyleSpec): string[] {
     const prefix = pseudo === 'hover' ? '_hv' : pseudo === 'focus' ? '_fc' : '_ac';
     const out: string[] = [];
     const add = (tag: string, decl: string) => {
-      const cls = `${prefix}_${tag}`;
+      const cls = this.resolveClass(`${prefix}_${tag}`);
       this.addRaw(cls, `.${cls}:${pseudo}{${decl}}`);
       out.push(cls);
     };
+    const fgColor = spec.fg ?? spec.color;
     if (spec.bg !== undefined) add(`bg_${sanitizeToken(spec.bg)}`, `background:${spec.bg}`);
-    if (spec.color !== undefined) add(`c_${sanitizeToken(spec.color)}`, `color:${spec.color}`);
+    if (fgColor !== undefined) add(`c_${sanitizeToken(fgColor)}`, `color:${fgColor}`);
     if (spec.borderColor !== undefined)
       add(`bc_${sanitizeToken(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+    if (spec.shadow !== undefined)
+      add(`sd_${sanitizeToken(spec.shadow)}`, `box-shadow:${spec.shadow}`);
+    if (spec.opacity !== undefined)
+      add(`op_${sanitizeToken(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+    if (spec.scale !== undefined || spec.translateY !== undefined) {
+      const parts: string[] = [];
+      if (spec.scale !== undefined) parts.push(`scale(${spec.scale})`);
+      if (spec.translateY !== undefined) parts.push(`translateY(${toCssSize(spec.translateY)})`);
+      const tf = parts.join(' ');
+      add(`tf_${sanitizeToken(tf)}`, `transform:${tf}`);
+    }
+    return out;
+  }
+
+  darkState(spec: StateStyleSpec): string[] {
+    const out: string[] = [];
+    const add = (tag: string, decl: string) => {
+      const cls = this.resolveClass(`_dk_${tag}`);
+      this.addRaw(cls, `[data-kanso-theme="dark"] .${cls}{${decl}}`);
+      out.push(cls);
+    };
+    const fgColor = spec.fg ?? spec.color;
+    if (spec.bg !== undefined) add(`bg_${sanitizeToken(spec.bg)}`, `background:${spec.bg}`);
+    if (fgColor !== undefined) add(`c_${sanitizeToken(fgColor)}`, `color:${fgColor}`);
+    if (spec.borderColor !== undefined)
+      add(`bc_${sanitizeToken(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+    if (spec.shadow !== undefined)
+      add(`sd_${sanitizeToken(spec.shadow)}`, `box-shadow:${spec.shadow}`);
+    if (spec.opacity !== undefined)
+      add(`op_${sanitizeToken(String(spec.opacity))}`, `opacity:${spec.opacity}`);
+    if (spec.scale !== undefined || spec.translateY !== undefined) {
+      const parts: string[] = [];
+      if (spec.scale !== undefined) parts.push(`scale(${spec.scale})`);
+      if (spec.translateY !== undefined) parts.push(`translateY(${toCssSize(spec.translateY)})`);
+      const tf = parts.join(' ');
+      add(`tf_${sanitizeToken(tf)}`, `transform:${tf}`);
+    }
+    return out;
+  }
+
+  groupHoverState(spec: StateStyleSpec): string[] {
+    const out: string[] = [];
+    const add = (tag: string, decl: string) => {
+      const cls = this.resolveClass(`_gh_${tag}`);
+      this.addRaw(cls, `.k-group:hover .${cls}{${decl}}`);
+      out.push(cls);
+    };
+    const fgColor = spec.fg ?? spec.color;
+    if (spec.bg !== undefined) add(`bg_${sanitizeToken(spec.bg)}`, `background:${spec.bg}`);
+    if (fgColor !== undefined) add(`c_${sanitizeToken(fgColor)}`, `color:${fgColor}`);
+    if (spec.borderColor !== undefined)
+      add(`bc_${sanitizeToken(spec.borderColor)}`, `border-color:${spec.borderColor}`);
+    if (spec.shadow !== undefined)
+      add(`sd_${sanitizeToken(spec.shadow)}`, `box-shadow:${spec.shadow}`);
     if (spec.opacity !== undefined)
       add(`op_${sanitizeToken(String(spec.opacity))}`, `opacity:${spec.opacity}`);
     if (spec.scale !== undefined || spec.translateY !== undefined) {
@@ -278,8 +400,36 @@ export class AtomicCssSheet {
     const minW = BREAKPOINTS[bp];
     const out: string[] = [];
     const add = (tag: string, decl: string) => {
-      const cls = `_${bp}_${tag}`;
+      const cls = this.resolveClass(`_${bp}_${tag}`);
       this.addRaw(cls, `@media(min-width:${minW}px){.${cls}{${decl}}}`);
+      out.push(cls);
+    };
+    if (spec.cols !== undefined) {
+      const css = typeof spec.cols === 'number' ? `repeat(${spec.cols},minmax(0,1fr))` : spec.cols;
+      add(`cols_${sanitizeToken(String(spec.cols))}`, `grid-template-columns:${css}`);
+    }
+    if (spec.gap !== undefined) {
+      const s = toCssSize(spec.gap);
+      add(`g_${sanitizeToken(s)}`, `gap:${s}`);
+    }
+    if (spec.pad !== undefined) {
+      const s = toCssSize(spec.pad);
+      add(`p_${sanitizeToken(s)}`, `padding:${s}`);
+    }
+    if (spec.direction !== undefined) {
+      add(`dir_${spec.direction}`, `flex-direction:${spec.direction}`);
+    }
+    if (spec.hide !== undefined) {
+      add(spec.hide ? 'hide' : 'show', `display:${spec.hide ? 'none' : 'flex'}`);
+    }
+    return out;
+  }
+
+  containerQuery(minW: number, spec: ResponsiveSpec): string[] {
+    const out: string[] = [];
+    const add = (tag: string, decl: string) => {
+      const cls = this.resolveClass(`_cq${minW}_${tag}`);
+      this.addRaw(cls, `@container (min-width:${minW}px){.${cls}{${decl}}}`);
       out.push(cls);
     };
     if (spec.cols !== undefined) {

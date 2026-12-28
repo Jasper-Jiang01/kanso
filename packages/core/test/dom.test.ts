@@ -38,6 +38,8 @@ import {
   onCleanup,
   setTheme,
   toggleTheme,
+  keyframes,
+  type DomDirective,
 } from '../src/index';
 
 describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () => {
@@ -651,5 +653,49 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
 
     dispose();
     root.remove();
+  });
+
+  it('supports .use(directive, reactiveOpts) DOM ecosystem lifecycle bridge and runtime keyframes()', () => {
+    const events: string[] = [];
+    const points = createSignal<number[]>([10, 20, 30]);
+
+    const chartDirective: DomDirective<HTMLCanvasElement, number[]> = (el, initial) => {
+      events.push(`mount:${el.tagName}:${initial.join(',')}`);
+      return {
+        update(next) {
+          events.push(`update:${next.join(',')}`);
+        },
+        destroy() {
+          events.push('destroy');
+        },
+      };
+    };
+
+    const fadeAnim = keyframes('unitFadeIn', {
+      from: { opacity: 0 },
+      to: { opacity: 1 },
+    });
+    expect(fadeAnim).toBe('unitFadeIn');
+
+    const root = document.createElement('div');
+    const dispose = mount(
+      () =>
+        Column(
+          Text('Animated').animate(`${fadeAnim} 200ms ease`),
+          Column().as('canvas').height(80).use(chartDirective, points)
+        ),
+      root
+    );
+
+    expect(events).toEqual(['mount:CANVAS:10,20,30']);
+    const p = root.querySelector('p') as HTMLElement;
+    expect(p.style.animation).toContain('unitFadeIn');
+
+    points.set([40, 50, 60]);
+    flushSync();
+    expect(events).toEqual(['mount:CANVAS:10,20,30', 'update:40,50,60']);
+
+    dispose();
+    expect(events).toEqual(['mount:CANVAS:10,20,30', 'update:40,50,60', 'destroy']);
   });
 });

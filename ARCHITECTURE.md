@@ -12,7 +12,7 @@ Mainstream frameworks (React, Vue, Angular) differ in surface syntax yet share t
 | :--- | :--- | :--- |
 | **1. Hypertext Markup DSLs** (JSX / SFC HTML Templates + separate CSS files) | Closing-tag noise, context-switching across `.tsx` & `.css`, custom parsers, heavy IDE Language Servers (LSPs). | **100% Standard `.ts` Conversational Spatial Primitives** (`Column`, `Row`, `When`, `For`, `.between()`, `.card()`, `.strike()`). Native `tsc` works out of the box with zero custom LSP. |
 | **2. UI-Coupled Component State** (`useState` / `useEffect` inside re-running render functions) | Stale closures, dependency-array footguns, cascading re-renders, `<Context.Provider>` wrapper pyramids, untestable UI-locked logic. | **Detached Flat State-Graph (`model`) + Run-Once Views**: State, `get` derived signals, `AbortSignal` resources, and batched methods live outside DOM; views run **once** to wire signals to DOM slots. |
-| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees compile to C++ `<template>.cloneNode(true)` + deduplicated atomic CSS; updates run in **$O(\Delta)$** inside a **`2.98 KB` gzip** runtime. |
+| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees + 0-arg sub-views fuse into C++ `<template>.cloneNode(true)` + `_k0` short-hash atomic CSS; updates run in **$O(\Delta)$** inside a **`2.99 KB` gzip** runtime. |
 
 ---
 
@@ -33,7 +33,7 @@ Inspired by *The Zen of Python* (*"Flat is better than nested"*, *"Readability c
 ### Pillar II — Detached Push-Pull Signal Kernel & Flat `model()` State Graph
 
 #### 1. Glitch-Free Push-Pull Signal State Machine (`packages/core/src/signal.ts`)
-Kanso implements a 4-state (`CLEAN = 0`, `CHECK = 1`, `DIRTY = 2`, `COMPUTING = 3`) Push-Pull reactive graph (~1.95M diamond propagations/sec):
+Kanso implements a 4-state (`CLEAN = 0`, `CHECK = 1`, `DIRTY = 2`, `COMPUTING = 3`), zero-allocation cursor-tracked (`sub.i`) Push-Pull reactive graph (**~5.18M diamond propagations/sec**):
 
 ```mermaid
 stateDiagram-v2
@@ -52,13 +52,14 @@ stateDiagram-v2
 
 #### 2. Pythonic Flat `model({ ... })` Blueprint (`packages/core/src/model.ts`)
 Using `Object.getOwnPropertyDescriptors(init)`, a single flat TypeScript object literal unifies:
-1. **Plain data fields** → writable `Signal<T>` properties (`enumerable: true, get, set`);
+1. **Plain data fields & nested objects/arrays** → writable `Signal<T>` properties backed by a WeakMap-cached **Lazy Deep Direct-Mutation Proxy** (`this.items.push(...)` and `this.items[0].done = true` mutate leaf signals directly in $O(1)$ without shallow-copy boilerplate);
 2. **Native `get prop()` getters** → lazy memoized `createDerived` properties (`enumerable: true, get`) bound to the model instance (`this`), supporting arbitrary cross-getter reading independent of declaration order;
 3. **Native methods** → permanently `this`-bound, `batch()`-wrapped action transitions;
-4. **`.resource(name, sourceFn, fetcher)`** → async state machine (`loading | error | ready`) passing an automatic `AbortSignal` that cancels in-flight requests whenever reactive parameters change;
-5. **`.persist(storageKey, { pick })`** → SSR-safe automatic hydration and reactive `localStorage` persistence;
-6. **`.create(overrides)`** → spawns isolated component-local instances using the exact same blueprint API;
-7. **`createToken / provide / inject`** → O(depth) lexical dependency lookup directly along the `Owner` tree with **zero `<Provider>` DOM wrapper elements**.
+4. **`.validate(rules)`** → reactive form validation schema attaching `errors`, `touched`, `isValid`, `errorOf(field)`, `touch()`, and `resetValidation()`;
+5. **`.resource(name, sourceFn, fetcher)`** → async state machine (`loading | error | ready`) passing an automatic `AbortSignal` that cancels in-flight requests whenever reactive parameters change;
+6. **`.persist(storageKey, { pick })`** → SSR-safe automatic hydration and reactive `localStorage` persistence;
+7. **`.create(overrides)`** → spawns deep-cloned isolated component-local instances using the exact same blueprint API;
+8. **`createToken / provide / inject`** → O(depth) lexical dependency lookup directly along the `Owner` tree with **zero `<Provider>` DOM wrapper elements**.
 
 ---
 
@@ -103,14 +104,16 @@ Key compiler invariants battle-tested across real applications:
 
 | Package | Path | Description |
 | :--- | :--- | :--- |
-| `@kanso/core` | `packages/core` | Push-Pull Signal kernel (`./runtime` **2.98 KB gzip**), Pythonic flat `model` (`./model`), spatial & conversational primitives, `VirtualList`, `Dialog`/`Popover`, `Portal`, `Catch`, CJK IME guard, Web Component export |
-| `@kanso/compiler` | `packages/compiler` | Rust `oxc-parser` AOT static lowerer, auto-reactivity wrapper, atomic CSS sheet generator & reactivity linter |
-| `@kanso/vite-plugin` | `packages/vite-plugin` | Vite pre-transform plugin, incremental virtual CSS chunks, build telemetry (`virtual:kanso-stats`) & state-preserving HMR |
+| `@kanso/core` | `packages/core` | Zero-alloc Push-Pull Signal kernel (`./runtime` **2.99 KB gzip**), Pythonic flat `model` with Deep Proxy & `.validate()`, spatial & conversational primitives, `.use()` DOM directive bridge, `keyframes()`/`.dark()`/`.cq()`, `VirtualList`, `Dialog`/`Popover` |
+| `@kanso/ui` | `packages/ui` | **4.72 KB gzip** official zero-dependency WAI-ARIA headless & spatial components (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick-tree variable-height `DynamicVirtualList`, `sparklineDirective`) |
+| `@kanso/compiler` | `packages/compiler` | Dual-target AOT static lowerer (Rust `oxc-parser` for Node/Vite + `sucrase`/`acorn` for `< 5 ms` Browser Playground), 0-arg sub-view `<template>` fusion, `_k0` CSS minifier & `data-k-loc` dev stamper |
+| `@kanso/vite-plugin` | `packages/vite-plugin` | Vite pre-transform plugin, incremental virtual CSS chunks, build telemetry (`virtual:kanso-stats`) & AST-exact state-preserving HMR |
 | `@kanso/router` | `packages/router` | **1.90 KB gzip** signal router with `:param` TS inference (`const Path`), `lazy` code-splitting, parallel `preload` & View Transitions |
-| `@kanso/ssr` | `packages/ssr` | Zero-dep SSR (`renderToString`, concurrent `renderSSRAsync`, Web `ReadableStream`) & non-destructive `Island` hydration |
-| `@kanso/devtools` | `packages/devtools` | **1.96 KB gzip** floating State-Graph HUD with multi-snapshot Time-Travel rollback |
+| `@kanso/ssr` | `packages/ssr` | Zero-dep SSR (`renderToString`, concurrent `renderSSRAsync`, out-of-order `AsyncBoundary` / `renderToStreamAsync`) & non-destructive `Island` hydration |
+| `@kanso/devtools` | `packages/devtools` | **2.90 KB gzip** floating State-Graph HUD with `Alt+Click` visual element source inspector (`data-k-loc`) & Time-Travel rollback |
 | `@kanso/testing` | `packages/testing` | Headless `testModel` harness & zero-`act()` `mountTest` spatial DOM harness |
 | `create-kanso` | `packages/create-kanso` | Zero-dependency CLI scaffolder (`spa`, `< 3 KB` `widget`, and `ssr` templates) |
+| `@kanso/playground` | `examples/playground` | Live 3-pane in-browser AOT compiler playground with `_k0` CSS hash toggle & Time-Travel snapshots |
 | `@kanso/flowboard` | `examples/flowboard` | Real-world B2B multi-route Agile SaaS workspace showcase (Kanban DnD, inline edit, `⌘K`, `.persist()`) |
 | `@kanso/taobao` | `examples/taobao` | Real-world B2C e-commerce storefront showcase (`AbortSignal` search, IME guard, tiered cart promotions) |
 | `@kanso/demo` | `examples/demo` | Interactive workbench featuring the VDOM vs Kanso Live Arena & 100,000-row `VirtualList` |

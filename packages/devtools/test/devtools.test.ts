@@ -52,6 +52,28 @@ describe('@kanso/devtools Live Inspector, Time-Travel Snapshots & HUD', () => {
     flushSync();
     expect(container.textContent).toContain('S1');
 
+    // Visual Source Inspector (`Alt+Click` on a `[data-k-loc]` node)
+    const appBox = document.createElement('section');
+    appBox.setAttribute('data-k-loc', 'src/views/board.ts:48');
+    const childBtn = document.createElement('button');
+    childBtn.textContent = '新建任务';
+    appBox.appendChild(childBtn);
+    document.body.appendChild(appBox);
+
+    childBtn.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true })
+    );
+    flushSync();
+
+    expect(controller.lastInspected()).toEqual({
+      tag: 'button',
+      sourceLoc: 'src/views/board.ts:48',
+      classes: '',
+      textPreview: '新建任务',
+    });
+    expect(container.textContent).toContain('src/views/board.ts:48');
+
+    appBox.remove();
     dispose();
     M.dispose();
   });

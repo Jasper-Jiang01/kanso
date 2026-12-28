@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { transformSync } from 'esbuild';
-import { compileKanso } from '../src/index';
+import { compileKanso, AtomicCssSheet } from '../src/index';
+import { compileKansoBrowser } from '../src/browser';
 import * as runtime from '../../core/src/runtime';
+import { flushSync } from '../../core/src/signal';
+import { view as domView } from '../../core/src/dom';
 import { model } from '../../core/src/model';
 
 describe('@kanso/compiler Oxc AOT Static Lowering', () => {
@@ -84,7 +87,7 @@ export function makeView(m: { count: number; inc: () => void }) {
     expect(root.querySelector('button')?.textContent).toBe('点击 +1');
 
     root.querySelector('button')?.click();
-    runtime.flushSync();
+    flushSync();
     expect(root.querySelector('p')?.textContent).toBe('Count: 1');
 
     dispose();
@@ -199,7 +202,7 @@ export function makeCleanView(m: any) {
     const makeCleanView = new Function(
       ...helperNames,
       moduleBody
-    )(...helperNames.map((n) => (runtime as Record<string, unknown>)[n])) as (m: any) => runtime.Renderable;
+    )(...helperNames.map((n) => (n === 'view' ? domView : (runtime as Record<string, unknown>)[n]))) as (m: any) => runtime.Renderable;
 
     const m = model({
       total: 1,
@@ -229,7 +232,7 @@ export function makeCleanView(m: any) {
     expect(strikeEl.style.top).toBe('58px');
 
     m.mutate();
-    runtime.flushSync();
+    flushSync();
 
     expect(root.textContent).toContain('共 2 件');
     expect(root.textContent).toContain('未激活');
@@ -405,9 +408,160 @@ export function makeSelectAndInput(opts: Array<{ id: string; label: string }>) {
 
     // Clearing `draft.set('')` updates `<input>.value` reactively!
     bundle.draft.set('');
-    runtime.flushSync();
+    flushSync();
     expect(inp.value).toBe('');
 
     dispose();
+  });
+
+  it('compiles full TypeScript + Pythonic Kanso code identically via @kanso/compiler/browser (Sucrase + Acorn)', () => {
+    const tsSource = `
+import { Badge, Button, Column, For, Row, Spacer, Text, When, model, view } from '@kanso/core';
+
+interface Item { id: number; title: string; done: boolean; }
+
+export const Store = model({
+  items: [{ id: 1, title: 'Browser AOT', done: true }] as Item[],
+  get count(): number { return this.items.length; },
+  add(): void { this.items = [...this.items, { id: Date.now(), title: 'New', done: false }]; }
+});
+
+export const App = view(Store, (m) =>
+  Column({ gap: 12 },
+    Row(Text('Playground').heading(2), Spacer(), Badge(\`\${m.count} items\`).primary()).middle(),
+    When(m.count > 0, For(m.items, (it) => Row(Text(it.title).bold()).card().pad(8))),
+    Button('Add').primary().click(m.add)
+  )
+);
+`;
+    const browserRes = compileKansoBrowser(tsSource, 'playground.ts');
+    expect(browserRes.parseError).toBeUndefined();
+    expect(browserRes.transformed).toBe(true);
+    expect(browserRes.stats.templatesExtracted).toBe(2);
+    expect(browserRes.code).toContain('_tpl(');
+    expect(browserRes.code).toContain('_Match(');
+    expect(browserRes.code).toContain('_List(');
+    expect(browserRes.code).not.toContain('interface Item');
+    expect(browserRes.css).toContain('._s_card{');
+  });
+
+  it('fuses intra-module 0-arg static sub-views into parent <template> and minifies atomic CSS classes to _k0.._kN', () => {
+    const source = `
+import { Badge, Column, Row, Spacer, Text } from '@kanso/core';
+
+const BrandBar = () =>
+  Row(
+    Text('Kanso Pro').bold(),
+    Spacer(),
+    Badge('v0.5').pill().primary()
+  ).between().middle();
+
+const FooterNote = () => Text('Zero VDOM · Compile-First').muted().size(12);
+
+export const ShellCard = (m: any) =>
+  Column({ gap: 12, pad: 16 },
+    BrandBar(),
+    Text(m.headline).heading(2),
+    FooterNote()
+  ).card();
+`;
+    const minSheet = new AtomicCssSheet({ minify: true });
+    const res = compileKanso(source, 'fused.ts', minSheet, { devSourceLoc: true });
+    expect(res.transformed).toBe(true);
+
+    // Sub-views BrandBar & FooterNote remain valid standalone exports/helpers (2 templates) + ShellCard fuses both directly into 1 parent template (3 total, zero _mount calls inside ShellCard)!
+    expect(res.code).not.toContain('_mount(');
+    expect(res.code).toContain('Kanso Pro');
+    expect(res.code).toContain('Zero VDOM · Compile-First');
+    expect(res.code).toContain('data-k-loc=\\"fused.ts:');
+
+    // Minified CSS uses short `_k0`, `_k1` hashes while keeping base structural classes `_col` / `_row`
+    expect(res.css).toContain('._k0{');
+    expect(res.css).not.toContain('._g_12px{');
+    expect(res.code).toContain('_col _k');
+  });
+
+  it('lowers keyframes(), .animate(), .dark(), .container(), .cq(), and .use(directive, opts) cleanly', () => {
+    const source = `
+import { Column, Grid, Text, keyframes } from '@kanso/core';
+
+const pulse = keyframes('pulseGlow', {
+  from: { opacity: 0.5, scale: 0.96 },
+  to: { opacity: 1, scale: 1 },
+});
+
+export const DashboardWidget = (chartDir: any, m: any) =>
+  Column({ gap: 12 },
+    Text('Realtime Metrics')
+      .bold()
+      .animate(\`\${pulse} 1.4s ease-in-out infinite\`)
+      .dark({ bg: '#0f172a', fg: '#f8fafc', borderColor: '#334155' }),
+    Column()
+      .as('canvas')
+      .height(120)
+      .use(chartDir, m.points),
+    Grid({ cols: 1, gap: 8 })
+      .cq(480, { cols: 2, gap: 16 })
+      .children(Text('A'), Text('B'))
+  ).container();
+`;
+    const res = compileKanso(source, 'advanced-css.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.css).toContain('@keyframes pulseGlow{');
+    expect(res.css).toContain('from{opacity:0.5;scale:0.96;}');
+    expect(res.css).toContain('to{opacity:1;scale:1;}');
+    expect(res.css).toContain('[data-kanso-theme="dark"]');
+    expect(res.css).toContain('color:#f8fafc');
+    expect(res.css).toContain('container-type:inline-size');
+    expect(res.css).toContain('@container (min-width:480px)');
+    expect(res.code).toContain('import { _use } from "@kanso/core"');
+    expect(res.code).toContain('_use(');
+    expect(res.code).toContain('<canvas');
+  });
+
+  it('lowers Svg(), .enter()/.leave(), .clip(), .transition(), .unstyled(), and .group()/.groupHover() cleanly', () => {
+    const source = `
+import { Button, Column, Image, Row, Svg, Text } from '@kanso/core';
+
+export const CommercialCard = (m: any) =>
+  Column(
+    Image('https://example.com/hero.jpg')
+      .transition('transform .4s ease')
+      .groupHover({ scale: 1.04 }),
+    Row(
+      Text('vivo S70'),
+      Button()
+        .unstyled()
+        .padX(12)
+        .border('1.5px solid #242933')
+        .pill()
+        .groupHover({ bg: '#242933', color: '#ffffff' })
+        .children(Svg('<svg viewBox="0 0 14 20"><path d="M4 5l5 5-5 5"/></svg>'))
+    ).between()
+  )
+    .group()
+    .clip()
+    .radius(24)
+    .hover({ shadow: '0 16px 40px rgba(0,0,0,.12)' })
+    .enter(m.openPreview)
+    .leave(m.closePreview);
+`;
+    const res = compileKanso(source, 'commercial-card.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.warnings).toEqual([]);
+    // Static Svg markup baked straight into <template> with zero _mount overhead
+    expect(res.code).toContain('<svg viewBox=\\"0 0 14 20\\">');
+    expect(res.code).not.toContain('_mount(');
+    // Hover lifecycle listeners
+    expect(res.code).toContain('"mouseenter"');
+    expect(res.code).toContain('"mouseleave"');
+    // Unstyled removes default k-btn / _btn classes
+    expect(res.code).toContain('_unstyled');
+    expect(res.code).not.toContain('k-btn');
+    // Group hover, clip, transition, and hover shadow CSS rules
+    expect(res.css).toContain('overflow:hidden');
+    expect(res.css).toContain('transition:transform .4s ease');
+    expect(res.css).toContain('.k-group:hover ._gh_');
+    expect(res.css).toContain('box-shadow:0 16px 40px rgba(0,0,0,.12)');
   });
 });

@@ -1,6 +1,15 @@
 export * from './runtime.js';
-export { _hyd, _className } from './dom.js';
-export { model, type Resource, type ResourceStatus, type ModelBlueprint } from './model.js';
+export { createRoot, flushSync, getOwner, handleError } from './signal.js';
+export { _hyd, _className, _itemProxy, view } from './dom.js';
+export {
+  model,
+  type Resource,
+  type ResourceStatus,
+  type ModelBlueprint,
+  type PersistOptions,
+  type ValidationRules,
+  type ValidationApi,
+} from './model.js';
 export {
   createToken,
   provide,
@@ -16,7 +25,11 @@ export {
   Portal,
   withViewTransition,
   onExit,
+  _use,
   type ExitHook,
+  type DomDirective,
+  type DirectiveHandle,
+  type DirectiveCleanup,
 } from './interop.js';
 export {
   getTheme,

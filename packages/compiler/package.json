@@ -1,6 +1,6 @@
 {
   "name": "@kanso/compiler",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
     }
   },
   "scripts": {
@@ -17,7 +21,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "acorn": "^8.14.0",
     "magic-string": "^0.30.17",
-    "oxc-parser": "^0.61.0"
+    "oxc-parser": "^0.61.0",
+    "sucrase": "^3.35.0"
   }
 }
