@@ -38,3 +38,7 @@ jobs:
 
       - name: Enforce < 3 KB gzipped runtime budget
         run: pnpm size
+
+      - name: Run architecture benchmark smoke check
+        run: pnpm bench
+

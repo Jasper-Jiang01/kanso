@@ -28,17 +28,19 @@ export type Renderable =
   | undefined
   | Renderable[];
 
-const tplCache = new Map<string, Node>();
 const composingSet = new WeakSet<Element>();
 
 export function _tpl(html: string): () => Node {
-  let c = tplCache.get(html);
-  if (!c) {
-    const t = document.createElement('template');
-    t.innerHTML = html;
-    tplCache.set(html, (c = t.content.firstChild!));
-  }
-  return () => c!.cloneNode(true);
+  let d: unknown, c: Node;
+  return () => {
+    if (d !== document) {
+      d = document;
+      const t = document.createElement('template');
+      t.innerHTML = html;
+      c = t.content.firstChild!;
+    }
+    return c.cloneNode(true);
+  };
 }
 
 export function _walk(root: Node, path: number[]): Node {

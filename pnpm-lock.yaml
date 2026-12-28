@@ -35,6 +35,9 @@ importers:
       '@kanso/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@kanso/devtools':
+        specifier: workspace:*
+        version: link:../../packages/devtools
       '@kanso/router':
         specifier: workspace:*
         version: link:../../packages/router
@@ -54,7 +57,19 @@ importers:
 
   packages/core: {}
 
+  packages/devtools:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/router:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/ssr:
     dependencies:
       '@kanso/core':
         specifier: workspace:*

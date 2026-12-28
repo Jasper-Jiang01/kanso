@@ -19,6 +19,7 @@ import {
   Select,
   Text,
   Textarea,
+  VirtualList,
   getTheme,
   toggleTheme,
   view,
@@ -42,6 +43,11 @@ const MirrorCounterView = view(WorkbenchModel, (m) =>
 );
 
 const localDraft = NoteDraftBlueprint.create({ text: '临时草稿（独立实例）' });
+const hugeVirtualItems = Array.from({ length: 100_000 }, (_, i) => ({
+  id: i + 1,
+  code: `KV-${String(i + 1).padStart(6, '0')}`,
+  region: ['上海', '北京', '深圳', '东京', '法兰克福'][i % 5],
+}));
 
 // Page 1: Core Reactivity, Async Resource & 1,000-Row LIS List
 const CoreBenchPage = view(WorkbenchModel, (m) =>
@@ -327,6 +333,38 @@ const ProductionFeaturesPage = view(WorkbenchModel, (m) =>
                 )
               ),
           })
+        ),
+
+      // 100,000-Row Pooled VirtualList Showcase
+      Column({ gap: 12, pad: 20 })
+        .surface('card')
+        .children(
+          Row({ justify: 'between', align: 'center' }).children(
+            Text('100,000 行池化虚拟滚动（VirtualList）').heading(2),
+            Badge('O(visible) DOM Pool').mono()
+          ),
+          Text('十万条数据仅维护约 15 个复用 DOM 槽位，滚动时仅触发模运算槽位 Signal 更新与 translateY 位移，零节点创建/销毁。')
+            .tone('muted')
+            .font(13),
+          Column({ pad: 6 })
+            .surface('panel')
+            .children(
+              VirtualList({
+                items: () => hugeVirtualItems,
+                itemHeight: 34,
+                height: 220,
+                overscan: 3,
+                renderItem: (item, idx) =>
+                  Row({ justify: 'between', align: 'center' })
+                    .padX(10)
+                    .height(30)
+                    .surface('subtle')
+                    .children(
+                      Text(() => `#${idx() + 1} · ${item().code}`).mono().font(12).bold(),
+                      Badge(() => item().region)
+                    ),
+              })
+            )
         )
     )
 );
@@ -350,10 +388,10 @@ export const AppView = view(WorkbenchModel, () =>
       Row({ justify: 'between', align: 'center', gap: 12, wrap: true }).children(
         Column({ gap: 6 }).children(
           Row({ gap: 8, align: 'center', wrap: true }).children(
-            Badge('Kanso v0.2').tone('primary'),
+            Badge('Kanso v0.3').tone('primary'),
             Badge('Zero JSX').mono(),
-            Badge('Oxc AOT + SourceMap').mono(),
-            Badge('@kanso/router').mono()
+            Badge('SSR + Islands').mono(),
+            Badge('100k VirtualList').mono()
           ),
           Text('Kanso 交互工作台').heading(1)
         ),

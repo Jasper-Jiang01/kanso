@@ -17,6 +17,10 @@ export {
   type PopoverOptions,
 } from './overlay.js';
 export {
+  VirtualList,
+  type VirtualListOptions,
+} from './virtual.js';
+export {
   BASE_CSS,
   type SurfaceToken,
   type ToneToken,

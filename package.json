@@ -8,7 +8,8 @@
     "dev": "pnpm --filter @kanso/demo dev",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "size": "node scripts/measure-size.mjs"
+    "size": "node scripts/measure-size.mjs",
+    "bench": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

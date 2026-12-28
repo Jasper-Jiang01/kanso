@@ -15,6 +15,7 @@ import {
   Select,
   Text,
   Textarea,
+  VirtualList,
   _text,
   _tpl,
   _walk,
@@ -342,6 +343,50 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     const dispose2 = mount(() => Text('Remounted'), root);
     expect(root.textContent).toBe('Remounted');
     dispose2();
+    dispose();
+  });
+
+  it('renders 100,000 items in VirtualList using a constant recycled DOM slot pool', () => {
+    const huge = Array.from({ length: 100_000 }, (_, i) => ({
+      id: i,
+      label: `Item-${i}`,
+    }));
+    const itemsSig = createSignal(huge);
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        VirtualList({
+          items: itemsSig,
+          itemHeight: 30,
+          height: 150, // 5 visible rows + 2*2 overscan + 1 = 10 pooled slots max!
+          overscan: 2,
+          renderItem: (item) => Text(() => item().label),
+        }),
+      root
+    );
+
+    const viewport = root.querySelector('.k-vlist') as HTMLDivElement;
+    const runway = viewport.firstElementChild as HTMLDivElement;
+    expect(runway.style.height).toBe('3000000px');
+    expect(runway.children.length).toBeLessThanOrEqual(10);
+    expect(runway.textContent).toContain('Item-0');
+
+    // Scroll deep to row 50,000 (50,000 * 30 = 1,500,000px) — capped at maxVisibleSlots (10)!
+    viewport.scrollTop = 1_500_000;
+    viewport.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    const midPoolCount = runway.children.length;
+    expect(midPoolCount).toBeLessThanOrEqual(10);
+    expect(runway.textContent).toContain('Item-50000');
+
+    // Scroll further to row 80,000 — zero new DOM nodes created, pool size stays identical!
+    viewport.scrollTop = 2_400_000;
+    viewport.dispatchEvent(new Event('scroll'));
+    flushSync();
+    expect(runway.children.length).toBe(midPoolCount);
+    expect(runway.textContent).toContain('Item-80000');
     dispose();
   });
 });
