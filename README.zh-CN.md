@@ -55,7 +55,8 @@ Kanso 是一套彻底跳出 React / Vue / Angular 三十年“标签模板 + 组
 ```bash
 pnpm install
 pnpm dev        # 启动交互工作台（含 #/arena VDOM vs Kanso 同屏竞技场、10 万行虚拟列表 & DevTools）
-pnpm --filter @kanso/taobao dev # 启动淘宝 PC 商城完整实战还原案例（零 JSX / 零 CSS 文件）
+pnpm --filter @kanso/taobao dev    # 启动淘宝 PC 商城完整实战还原案例（B2C 电商 · 零 JSX / 零 CSS 文件）
+pnpm --filter @kanso/flowboard dev # 启动简流 FlowBoard 敏捷研发协同工作台（B2B 多路由 · 看板拖拽 · 行内双击编辑 · ⌘K · 自动持久化）
 pnpm test       # 运行全部单元/路由/SSR/HMR/Testing/脚手架测试套件
 pnpm typecheck  # 严格 TypeScript 类型检查
 pnpm size       # 测量并校验运行时体积红线

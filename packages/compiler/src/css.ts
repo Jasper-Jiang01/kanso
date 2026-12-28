@@ -33,6 +33,7 @@ body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-fon
 .k-btn:hover:not(:disabled){border-color:var(--k-primary);opacity:.92}
 .k-btn:active:not(:disabled){transform:translateY(1px)}
 .k-btn:disabled{opacity:.45;cursor:not-allowed}
+.k-v-primary{background:var(--k-primary);color:var(--k-primary-fg);border-color:transparent}
 .k-input:focus,.k-textarea:focus,.k-select:focus{border-color:var(--k-primary)}
 .k-stack>*{grid-area:1/1}
 .k-dialog{border:1px solid var(--k-border);border-radius:14px;background:var(--k-surface);color:var(--k-text);padding:20px;max-width:460px;width:calc(100% - 32px);box-shadow:0 16px 48px rgba(0,0,0,.45)}

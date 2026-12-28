@@ -46,6 +46,22 @@ importers:
         specifier: workspace:*
         version: link:../../packages/vite-plugin
 
+  examples/flowboard:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@kanso/devtools':
+        specifier: workspace:*
+        version: link:../../packages/devtools
+      '@kanso/router':
+        specifier: workspace:*
+        version: link:../../packages/router
+    devDependencies:
+      '@kanso/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+
   examples/taobao:
     dependencies:
       '@kanso/core':

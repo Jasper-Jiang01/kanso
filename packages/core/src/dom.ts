@@ -61,22 +61,20 @@ export function _tpl(html: string): () => Node {
 
 export function _walk(root: Node, path: number[]): Node {
   let cur = root;
-  for (let i = 0; i < path.length; i++) {
-    let ch = cur.firstChild;
-    if (!ch) ch = cur.appendChild(document.createTextNode(''));
-    for (let s = path[i]; s-- > 0; ) ch = ch!.nextSibling!;
-    cur = ch!;
-  }
+  for (let i = 0; i < path.length; i++)
+    cur = cur.childNodes[path[i]] || cur.appendChild(document.createTextNode(''));
   return cur;
 }
 
 const bind = (g: () => unknown, fn: (v: unknown) => void): void => {
-  createEffect(() => fn(g()));
+  createEffect(() => {
+    const r = g();
+    fn(typeof r === 'function' ? (r as () => unknown)() : r);
+  });
 };
 
 export const _text = (n: Text, g: () => unknown): void =>
-  bind(g, (raw) => {
-    const v = typeof raw === 'function' ? (raw as () => unknown)() : raw;
+  bind(g, (v) => {
     n.data = v == null || v === false ? '' : String(v);
   });
 
@@ -154,8 +152,9 @@ const noH = <T>(fn: () => T): T => {
 
 const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
   const snap = !imm && o && _ex ? list.slice() : null;
-  if (!snap || !_ex!(o!, () => snap.forEach(rm))) list.forEach(rm);
+  const deferred = snap && _ex!(o!, () => snap.forEach(rm));
   if (o) disposeOwner(o);
+  if (!deferred) list.forEach(rm);
 };
 
 export function _createSwapper(anchor: Comment) {

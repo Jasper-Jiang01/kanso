@@ -1,0 +1,20 @@
+{
+  "name": "@kanso/flowboard",
+  "private": true,
+  "version": "0.5.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5190",
+    "build": "vite build",
+    "preview": "vite preview --port 4190",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@kanso/core": "workspace:*",
+    "@kanso/devtools": "workspace:*",
+    "@kanso/router": "workspace:*"
+  },
+  "devDependencies": {
+    "@kanso/vite-plugin": "workspace:*"
+  }
+}

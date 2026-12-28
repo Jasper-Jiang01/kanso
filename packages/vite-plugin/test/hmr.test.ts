@@ -52,4 +52,27 @@ mount(() => Column().children(Text('Prod')), document.body);
     expect(out.code).toContain('_tpl(');
     expect(out.code).not.toContain('import.meta.hot');
   });
+
+  it('never leaks function-scoped component-local .create() variables into module top-level HMR map', () => {
+    const plugin = kansoPlugin();
+    (plugin.configResolved as Function)({ command: 'serve' });
+
+    const componentSrc = `
+import { Column, Text } from '@kanso/core';
+import { ColumnQuickDraft } from './workspace';
+
+export function KanbanColumn() {
+  const localDraft = ColumnQuickDraft.create();
+  return Column(Text(localDraft.title));
+}
+`;
+    const out = (plugin.transform as Function).call(
+      { warn: () => {} },
+      componentSrc,
+      '/app/src/views/board.ts'
+    );
+    expect(out.code).toContain('_tpl(');
+    // `localDraft` is function-scoped and MUST NOT be referenced at module top-level in `__km`!
+    expect(out.code).not.toContain('__km');
+  });
 });

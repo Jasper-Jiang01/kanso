@@ -48,21 +48,26 @@ export function Dialog(opts: DialogOptions): RenderableObject {
         dlg.replaceChildren();
       };
 
+      const restoreTriggerFocus = () => {
+        if (lastFocus) {
+          const target = lastFocus;
+          lastFocus = null;
+          setTimeout(() => target.focus?.(), 50);
+        }
+      };
+
       const closeModal = () => {
         if (dlg.open || dlg.hasAttribute('open')) {
           if (typeof dlg.close === 'function') {
             try {
               dlg.close();
             } catch {
-              dlg.removeAttribute('open');
+              // ignore non-modal close errors
             }
-          } else {
-            dlg.removeAttribute('open');
           }
+          dlg.removeAttribute('open');
         }
         clearContent();
-        lastFocus?.focus?.();
-        lastFocus = null;
       };
 
       const readOpen = () => (typeof opts.open === 'function' ? opts.open() : opts.open);
@@ -70,6 +75,7 @@ export function Dialog(opts: DialogOptions): RenderableObject {
       _on(dlg, 'cancel', (e) => {
         e.preventDefault();
         opts.onClose?.();
+        restoreTriggerFocus();
       });
 
       _on(dlg, 'close', () => {
@@ -78,7 +84,10 @@ export function Dialog(opts: DialogOptions): RenderableObject {
 
       if (opts.closeOnBackdrop !== false) {
         _on(dlg, 'click', (e) => {
-          if (e.target === dlg) opts.onClose?.();
+          if (e.target === dlg) {
+            opts.onClose?.();
+            restoreTriggerFocus();
+          }
         });
       }
 
@@ -87,6 +96,9 @@ export function Dialog(opts: DialogOptions): RenderableObject {
         if (isOpen) {
           if (!dlg.open && !dlg.hasAttribute('open')) {
             lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            // Blur active trigger button before `showModal()` so Chromium's C++ `HTMLDialogElement::close()`
+            // does not synchronously re-focus and re-activate the trigger `<button>` during an `Enter` key press!
+            lastFocus?.blur?.();
             clearContent();
             contentOwner = createChildOwner();
             const nodes = runWithOwner(contentOwner, () => renderToElements(opts.content()));

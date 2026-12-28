@@ -136,4 +136,45 @@ describe('Detached State-Graph Model', () => {
     copy.dispose();
     Cart.dispose();
   });
+
+  it('persists and hydrates writable Signal fields automatically via .persist()', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    try {
+      store.set('kanso-test-prefs', JSON.stringify({ count: 42, transient: 'ignored' }));
+
+      const Prefs = model({
+        count: 0,
+        transient: 'fresh',
+        get doubled() {
+          return this.count * 2;
+        },
+        inc() {
+          this.count++;
+        },
+      }).persist('kanso-test-prefs', { pick: ['count'] });
+
+      // Hydrated `count` from storage while respecting `pick` filter!
+      expect(Prefs.count).toBe(42);
+      expect(Prefs.transient).toBe('fresh');
+      expect(Prefs.doubled).toBe(84);
+
+      Prefs.inc();
+      flushSync();
+      expect(JSON.parse(store.get('kanso-test-prefs')!)).toEqual({ count: 43 });
+      Prefs.dispose();
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = prevStorage;
+    }
+  });
 });

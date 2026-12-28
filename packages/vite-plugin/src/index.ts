@@ -1,3 +1,4 @@
+/// <reference path="../virtual.d.ts" />
 import type { Plugin } from 'vite';
 import {
   AtomicCssSheet,
@@ -11,22 +12,6 @@ const VIRTUAL_CSS_ID = 'virtual:kanso.css';
 const RESOLVED_CSS_PREFIX = '\0virtual:kanso-css:';
 const VIRTUAL_STATS_ID = 'virtual:kanso-stats';
 const RESOLVED_STATS_ID = '\0virtual:kanso-stats';
-
-function findStatefulModelBindings(code: string): string[] {
-  const names = new Set<string>();
-  // Match top-level `const Foo = model(` or `export const Foo = model(`
-  const modelRe = /(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*model\s*\(/g;
-  let m: RegExpExecArray | null;
-  while ((m = modelRe.exec(code)) !== null) {
-    names.add(m[1]);
-  }
-  // Match top-level local scoped instances `const draft = SomeBlueprint.create(`
-  const createRe = /(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\.create\s*\(/g;
-  while ((m = createRe.exec(code)) !== null) {
-    names.add(m[1]);
-  }
-  return Array.from(names);
-}
 
 function buildModelHmrRelay(bindingNames: string[], isMountEntry: boolean): string {
   const lines: string[] = ['if (import.meta.hot) {'];
@@ -148,12 +133,12 @@ export function kansoPlugin(): Plugin {
       if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
       if (!code.includes('@kanso/core')) return null;
 
+      const result = compileKanso(code, cleanId, sheet);
+
       const hasManualHot = code.includes('import.meta.hot');
       const isMountEntry = isServe && !hasManualHot && /\bmount\s*\(/.test(code);
-      const modelBindings = isServe && !hasManualHot ? findStatefulModelBindings(code) : [];
+      const modelBindings = isServe && !hasManualHot ? result.topLevelModels : [];
       const needsHmr = isMountEntry || modelBindings.length > 0;
-
-      const result = compileKanso(code, cleanId, sheet);
 
       for (const w of result.warnings) {
         this.warn(w.message, { line: w.line, column: w.column });

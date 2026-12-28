@@ -128,7 +128,7 @@ function matchPath(
   return params;
 }
 
-export function route<Path extends string>(record: RouteRecord<Path>): RouteRecord<Path> {
+export function route<const Path extends string>(record: RouteRecord<Path>): RouteRecord<Path> {
   return record;
 }
 

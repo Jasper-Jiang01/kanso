@@ -55,7 +55,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/kanso-architecture.md](.
 ```bash
 pnpm install
 pnpm dev        # Launch interactive workbench (includes #/arena VDOM vs Kanso Arena, 100k VirtualList & DevTools)
-pnpm --filter @kanso/taobao dev # Launch real-world Taobao PC Storefront showcase (100% pure TS, zero CSS files)
+pnpm --filter @kanso/taobao dev    # Launch Taobao PC Storefront showcase (B2C e-commerce · 100% pure TS, zero CSS files)
+pnpm --filter @kanso/flowboard dev # Launch FlowBoard SaaS Workspace (B2B multi-route · Kanban DnD · inline edit · ⌘K · localStorage persist)
 pnpm test       # Run all unit, router, SSR, HMR, testing-harness & scaffolder suites
 pnpm typecheck  # Strict TypeScript typecheck across all workspace packages
 pnpm size       # Enforce production gzip/brotli runtime budgets

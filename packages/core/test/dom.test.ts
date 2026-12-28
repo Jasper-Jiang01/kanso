@@ -593,4 +593,63 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     expect(root.textContent).not.toContain('键盘');
     dispose();
   });
+
+  it('supports .ref(), .autofocus(), zero-boilerplate .onDrop(), reactive .border(), and deferred Select .value()', async () => {
+    const activeBorder = createSignal(false);
+    const priority = createSignal('high');
+    let capturedEl: HTMLElement | null = null;
+    let droppedCount = 0;
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+
+    const dispose = mount(
+      () =>
+        Column(
+          Input()
+            .ref((el) => {
+              capturedEl = el;
+            })
+            .autofocus(),
+          Select()
+            .value(priority)
+            .children(Option('low', 'Low'), Option('high', 'High')),
+          Row(Text('DropZone'))
+            .draggable()
+            .border(() => (activeBorder() ? '2px dashed red' : '1px solid gray'))
+            .onDrop(() => {
+              droppedCount++;
+            })
+        ),
+      root
+    );
+
+    expect(capturedEl).toBe(root.querySelector('input'));
+    await Promise.resolve();
+    expect(document.activeElement).toBe(capturedEl);
+
+    // Select `.value('high')` applied cleanly AFTER Option children were appended!
+    const sel = root.querySelector('select') as HTMLSelectElement;
+    expect(sel.value).toBe('high');
+
+    const zone = root.querySelector('.k-row') as HTMLElement;
+    expect(zone.getAttribute('draggable')).toBe('true');
+    expect(zone.style.border).toBe('1px solid gray');
+
+    activeBorder.set(true);
+    flushSync();
+    expect(zone.style.border).toBe('2px dashed red');
+
+    // Verify automatic `dragover` preventDefault registered when `.onDrop` is used alone!
+    const dragOverEv = new Event('dragover', { cancelable: true });
+    zone.dispatchEvent(dragOverEv);
+    expect(dragOverEv.defaultPrevented).toBe(true);
+
+    const dropEv = new Event('drop', { cancelable: true });
+    zone.dispatchEvent(dropEv);
+    expect(dropEv.defaultPrevented).toBe(true);
+    expect(droppedCount).toBe(1);
+
+    dispose();
+    root.remove();
+  });
 });

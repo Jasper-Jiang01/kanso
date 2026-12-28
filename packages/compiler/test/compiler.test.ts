@@ -348,4 +348,66 @@ export function makePythonicView(m: any) {
     expect(res.css).toContain('._ju_between{justify-content:space-between}');
     expect(res.css).toContain('._v_ghost{');
   });
+
+  it('mounts dynamic <option> children before setting <select> .value() and unwraps Signal identifiers in .value(sig)', async () => {
+    const source = `
+import { Column, Input, Select, Option, createSignal } from '@kanso/core';
+
+export function makeSelectAndInput(opts: Array<{ id: string; label: string }>) {
+  const selected = createSignal('doing');
+  const draft = createSignal('initial');
+  const view = Column(
+    Select()
+      .value(selected)
+      .children(...opts.map((o) => Option(o.id, o.label))),
+    Input().value(draft)
+  );
+  return { view, selected, draft };
+}
+`;
+    const compiled = compileKanso(source, 'select-order.ts');
+    expect(compiled.transformed).toBe(true);
+
+    const runnableSrc = compiled.code.replace(/import\s+[^;]+;/g, '');
+    const js = transformSync(runnableSrc, { loader: 'ts', format: 'esm' }).code;
+    const moduleBody =
+      js
+        .replace(/export\s+function\s+makeSelectAndInput/, 'function makeSelectAndInput')
+        .replace(/export\s*\{[^}]*\};?/g, '') + '\nreturn makeSelectAndInput;';
+
+    const helperNames = ['_tpl', '_walk', '_text', '_attr', '_class', '_style', '_on', '_mount', 'createSignal', 'Option'];
+    const { Option: runtimeOption } = await import('../../core/src/primitives');
+    const makeSelectAndInput = new Function(
+      ...helperNames,
+      moduleBody
+    )(
+      ...helperNames.map((n) =>
+        n === 'Option' ? runtimeOption : (runtime as Record<string, unknown>)[n]
+      )
+    ) as Function;
+
+    const root = document.createElement('div');
+    let bundle!: { view: Node; selected: runtime.Signal<string>; draft: runtime.Signal<string> };
+    const dispose = runtime.mount(() => {
+      bundle = makeSelectAndInput([
+        { id: 'backlog', label: '待规划' },
+        { id: 'doing', label: '进行中' },
+        { id: 'done', label: '已完成' },
+      ]);
+      return bundle.view;
+    }, root);
+
+    const sel = root.querySelector('select') as HTMLSelectElement;
+    const inp = root.querySelector('input') as HTMLInputElement;
+    // Selected `'doing'` instead of defaulting to first option `'backlog'`!
+    expect(sel.value).toBe('doing');
+    expect(inp.value).toBe('initial');
+
+    // Clearing `draft.set('')` updates `<input>.value` reactively!
+    bundle.draft.set('');
+    runtime.flushSync();
+    expect(inp.value).toBe('');
+
+    dispose();
+  });
 });

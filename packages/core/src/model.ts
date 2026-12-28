@@ -27,6 +27,10 @@ type DerivedGetters<D extends Record<string, () => unknown>> = {
 
 type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
+export interface PersistOptions<S> {
+  pick?: Array<keyof S>;
+}
+
 export type ModelBlueprint<S extends object> = Prettify<S> & {
   derived<D extends Record<string, () => unknown>>(
     def: (state: S) => D
@@ -39,6 +43,7 @@ export type ModelBlueprint<S extends object> = Prettify<S> & {
   actions<A extends Record<string, (...args: any[]) => any>>(
     def: (state: S) => A
   ): ModelBlueprint<S & A>;
+  persist(storageKey: string, options?: PersistOptions<S>): ModelBlueprint<S>;
   create(overrides?: Partial<S>): Prettify<S> & { dispose(): void };
   dispose(): void;
 };
@@ -176,6 +181,51 @@ function build<S extends object>(
           const raw = a[k];
           def(i, k, { enumerable: true, value: (...args: never[]) => batch(() => raw(...args)) });
         }
+      }),
+  });
+  def(inst, 'persist', {
+    value: (storageKey: string, opts?: PersistOptions<S>) =>
+      extend((i) => {
+        let storage: Storage | undefined;
+        try {
+          const lsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+          if (lsDesc && ('value' in lsDesc || typeof window !== 'undefined')) {
+            storage = (globalThis as { localStorage?: Storage }).localStorage;
+          }
+        } catch {
+          storage = undefined;
+        }
+        if (!storage || typeof storage.getItem !== 'function') return;
+        const allow = opts?.pick ? new Set<string>(opts.pick.map(String)) : null;
+        const writableKeys = Object.keys(i).filter((k) => {
+          if (allow && !allow.has(k)) return false;
+          const d = Object.getOwnPropertyDescriptor(i, k);
+          return Boolean(d?.get && d?.set);
+        });
+
+        try {
+          const raw = storage.getItem(storageKey);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            if (parsed && typeof parsed === 'object') {
+              for (const k of writableKeys) {
+                if (k in parsed) i[k] = parsed[k];
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed or restricted storage reads
+        }
+
+        createEffect(() => {
+          const snap: Record<string, unknown> = {};
+          for (const k of writableKeys) snap[k] = i[k];
+          try {
+            storage.setItem(storageKey, JSON.stringify(snap));
+          } catch {
+            // Ignore quota errors
+          }
+        });
       }),
   });
   def(inst, 'create', { value: make });

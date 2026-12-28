@@ -195,7 +195,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'sticky', val: top });
     return this;
   }
-  shadow(v: string): this {
+  shadow(v: MaybeReactive<string>): this {
     this._mods.push({ kind: 'shadow', val: v });
     return this;
   }
@@ -243,7 +243,7 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'round', val: v });
     return this;
   }
-  border(v = '1px solid var(--k-border)'): this {
+  border(v: MaybeReactive<string> = '1px solid var(--k-border)'): this {
     this._mods.push({ kind: 'border', val: v });
     return this;
   }
@@ -343,8 +343,26 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'textDeco', val: 'underline' });
     return this;
   }
+  fullWidth(): this {
+    return this.width('100%');
+  }
   click(fn: (e: MouseEvent) => void): this {
     return this.onPress(fn);
+  }
+  dblclick(fn: (e: MouseEvent) => void): this {
+    return this.onDblClick(fn);
+  }
+  ref<E extends HTMLElement = HTMLElement>(fn: (el: E) => void): this {
+    this._mods.push({ kind: 'ref', val: fn });
+    return this;
+  }
+  autofocus(enabled = true): this {
+    this._mods.push({ kind: 'autofocus', val: enabled });
+    return this;
+  }
+  draggable(enabled: MaybeReactive<boolean> = true): this {
+    this._mods.push({ kind: 'draggable', val: enabled });
+    return this;
   }
   placeholder(v: string): this {
     this._mods.push({ kind: 'placeholder', val: v });
@@ -418,6 +436,38 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'onKeyDown', val: fn });
     return this;
   }
+  onDblClick(fn: (e: MouseEvent) => void): this {
+    this._mods.push({ kind: 'onDblClick', val: fn });
+    return this;
+  }
+  onBlur(fn: (e: FocusEvent) => void): this {
+    this._mods.push({ kind: 'onBlur', val: fn });
+    return this;
+  }
+  onFocus(fn: (e: FocusEvent) => void): this {
+    this._mods.push({ kind: 'onFocus', val: fn });
+    return this;
+  }
+  onDragStart(fn: (e: DragEvent) => void): this {
+    this._mods.push({ kind: 'onDragStart', val: fn });
+    return this;
+  }
+  onDragEnd(fn: (e: DragEvent) => void): this {
+    this._mods.push({ kind: 'onDragEnd', val: fn });
+    return this;
+  }
+  onDragOver(fn: (e: DragEvent) => void): this {
+    this._mods.push({ kind: 'onDragOver', val: fn });
+    return this;
+  }
+  onDragLeave(fn: (e: DragEvent) => void): this {
+    this._mods.push({ kind: 'onDragLeave', val: fn });
+    return this;
+  }
+  onDrop(fn: (e: DragEvent) => void): this {
+    this._mods.push({ kind: 'onDrop', val: fn });
+    return this;
+  }
   children(...items: Renderable[]): this {
     this._children.push(...items);
     return this;
@@ -465,6 +515,10 @@ export class ViewBuilder implements RenderableObject {
         el.textContent = String(this._content);
       }
     }
+
+    let deferredValue: MaybeReactive<string> | undefined;
+    let hasDragOver = false;
+    let hasDrop = false;
 
     for (const m of this._mods) {
       const v = m.val;
@@ -520,7 +574,8 @@ export class ViewBuilder implements RenderableObject {
           el.style.zIndex = '40';
           break;
         case 'shadow':
-          el.style.boxShadow = v as string;
+          if (typeof v === 'function') _style(el, 'boxShadow', v as () => string);
+          else el.style.boxShadow = v as string;
           break;
         case 'overflowHidden':
           el.style.overflow = 'hidden';
@@ -566,7 +621,8 @@ export class ViewBuilder implements RenderableObject {
           else el.style.borderRadius = toCssSize(v as number);
           break;
         case 'border':
-          el.style.border = v as string;
+          if (typeof v === 'function') _style(el, 'border', v as () => string);
+          else el.style.border = v as string;
           break;
         case 'font':
           el.style.fontSize = toCssSize(v as number | string);
@@ -657,8 +713,13 @@ export class ViewBuilder implements RenderableObject {
           el.setAttribute('for', v as string);
           break;
         case 'value':
-          if (typeof v === 'function') _attr(el, 'value', v as () => string);
-          else (el as HTMLInputElement).value = v as string;
+          if (this._tag === 'select') {
+            deferredValue = v as MaybeReactive<string>;
+          } else if (typeof v === 'function') {
+            _attr(el, 'value', v as () => string);
+          } else {
+            (el as HTMLInputElement).value = String(v);
+          }
           break;
         case 'checked':
           if (typeof v === 'function') _attr(el, 'checked', v as () => boolean);
@@ -724,7 +785,59 @@ export class ViewBuilder implements RenderableObject {
         case 'onKeyDown':
           _on(el, 'keydown', v as EventListener);
           break;
+        case 'onDblClick':
+          _on(el, 'dblclick', v as EventListener);
+          break;
+        case 'onBlur':
+          _on(el, 'blur', v as EventListener);
+          break;
+        case 'onFocus':
+          _on(el, 'focus', v as EventListener);
+          break;
+        case 'ref':
+          (v as (node: HTMLElement) => void)(el);
+          break;
+        case 'autofocus':
+          if (v) {
+            el.setAttribute('autofocus', '');
+            queueMicrotask(() => el.focus?.());
+          }
+          break;
+        case 'draggable':
+          if (typeof v === 'function') {
+            _attr(el, 'draggable', () => ((v as () => boolean)() ? 'true' : 'false'));
+          } else {
+            el.setAttribute('draggable', v ? 'true' : 'false');
+          }
+          break;
+        case 'onDragStart':
+          _on(el, 'dragstart', v as EventListener);
+          break;
+        case 'onDragEnd':
+          _on(el, 'dragend', v as EventListener);
+          break;
+        case 'onDragOver':
+          hasDragOver = true;
+          _on(el, 'dragover', (e) => {
+            e.preventDefault();
+            (v as (ev: DragEvent) => void)(e as DragEvent);
+          });
+          break;
+        case 'onDragLeave':
+          _on(el, 'dragleave', v as EventListener);
+          break;
+        case 'onDrop':
+          hasDrop = true;
+          _on(el, 'drop', (e) => {
+            e.preventDefault();
+            (v as (ev: DragEvent) => void)(e as DragEvent);
+          });
+          break;
       }
+    }
+
+    if (hasDrop && !hasDragOver) {
+      _on(el, 'dragover', (e) => e.preventDefault());
     }
 
     let childHydCursor: Node | null = adopting ? el.firstChild : null;
@@ -747,6 +860,11 @@ export class ViewBuilder implements RenderableObject {
           el.appendChild(built);
         }
       }
+    }
+
+    if (deferredValue !== undefined) {
+      if (typeof deferredValue === 'function') _attr(el, 'value', deferredValue);
+      else (el as HTMLSelectElement).value = String(deferredValue);
     }
 
     if (adopting) _setH(nextSiblingAfterSelf);
@@ -801,8 +919,13 @@ export const Button = (label: MaybeReactive<string | number>): ViewBuilder =>
 export const Input = (): ViewBuilder => new ViewBuilder('input', 'k-input');
 export const Textarea = (): ViewBuilder => new ViewBuilder('textarea', 'k-textarea');
 export const Select = (): ViewBuilder => new ViewBuilder('select', 'k-select');
-export const Option = (value: string, label: MaybeReactive<string | number>): ViewBuilder =>
-  new ViewBuilder('option', '', {}, label).value(value);
+export const Option = (
+  value: MaybeReactive<string | number>,
+  label: MaybeReactive<string | number>
+): ViewBuilder =>
+  new ViewBuilder('option', '', {}, label).value(
+    typeof value === 'function' ? () => String(value()) : String(value)
+  );
 export const Checkbox = (): ViewBuilder =>
   new ViewBuilder('input', 'k-checkbox').type('checkbox');
 export const Label = (content?: MaybeReactive<string | number>): ViewBuilder =>

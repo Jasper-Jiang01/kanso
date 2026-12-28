@@ -22,6 +22,7 @@ export interface CompileResult {
   rules: Array<[string, string]>;
   stats: CompileStats;
   warnings: CompileWarning[];
+  topLevelModels: string[];
   transformed: boolean;
 }
 
@@ -291,6 +292,9 @@ function lowerElement(
 
   const meta = PRIMITIVE_META[chain.primitiveName];
   if (!meta) return null;
+  // Context-restricted HTML tags (`<option>`, `<tr>`, `<td>`, `<th>`) cannot sit bare at `<template>` root
+  // across all HTML parsers; only lower them inside their parent `<select>` / `<table>` (`path.length > 0`).
+  if (path.length === 0 && meta.isOption) return null;
 
   let tag = meta.tag;
   const classes = new Set<string>();
@@ -362,8 +366,19 @@ function lowerElement(
     const labelArg = chain.rootArgs[1];
     if (!valArg || !labelArg) return null;
     const vLit = getStaticLiteral(valArg);
-    if (!vLit.ok) return null;
-    attrs.set('value', String(vLit.value));
+    if (vLit.ok) {
+      attrs.set('value', String(vLit.value));
+    } else {
+      ctx.helperImports.add('_attr');
+      const exprSrc = isFnExpr(valArg)
+        ? ctx.source.slice(valArg.start, valArg.end)
+        : `() => (${ctx.source.slice(valArg.start, valArg.end)})`;
+      bindings.push({
+        path,
+        code: (t) => `_attr(${t}, "value", ${exprSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+    }
     bindTextArg(labelArg);
   } else if (meta.hasTextArg && chain.rootArgs[0]) {
     bindTextArg(chain.rootArgs[0]);
@@ -438,6 +453,9 @@ function lowerElement(
   }
 
   // Handle modifier chain
+  let hasDragOverStep = false;
+  let hasDropStep = false;
+
   for (const step of chain.steps) {
     const a0 = step.args[0];
     const a1 = step.args[1];
@@ -532,6 +550,138 @@ function lowerElement(
       ctx.stats.dynamicSlotsBound++;
       continue;
     }
+    if ((step.name === 'onDblClick' || step.name === 'dblclick') && a0) {
+      ctx.helperImports.add('_on');
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `_on(${t}, "dblclick", ${fnSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if ((step.name === 'onBlur' || step.name === 'onFocus' || step.name === 'onDragStart' || step.name === 'onDragEnd' || step.name === 'onDragLeave') && a0) {
+      ctx.helperImports.add('_on');
+      const evMap: Record<string, string> = {
+        onBlur: 'blur',
+        onFocus: 'focus',
+        onDragStart: 'dragstart',
+        onDragEnd: 'dragend',
+        onDragLeave: 'dragleave',
+      };
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `_on(${t}, "${evMap[step.name]}", ${fnSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'onDragOver' && a0) {
+      hasDragOverStep = true;
+      ctx.helperImports.add('_on');
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `_on(${t}, "dragover", (_e) => { _e.preventDefault(); (${fnSrc})(_e); });`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'onDrop' && a0) {
+      hasDropStep = true;
+      ctx.helperImports.add('_on');
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `_on(${t}, "drop", (_e) => { _e.preventDefault(); (${fnSrc})(_e); });`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'ref' && a0) {
+      const fnSrc = ctx.source.slice(a0.start, a0.end);
+      bindings.push({
+        path,
+        code: (t) => `(${fnSrc})(${t});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+      continue;
+    }
+    if (step.name === 'autofocus') {
+      const lit = a0 ? getStaticLiteral(a0) : { ok: true as const, value: true };
+      if (lit.ok) {
+        if (lit.value) {
+          attrs.set('autofocus', '');
+          bindings.push({
+            path,
+            code: (t) => `queueMicrotask(() => ${t}.focus?.());`,
+          });
+          ctx.stats.dynamicSlotsBound++;
+        }
+      } else if (a0) {
+        const raw = isFnExpr(a0) ? `(${ctx.source.slice(a0.start, a0.end)})()` : `(${ctx.source.slice(a0.start, a0.end)})`;
+        bindings.push({
+          path,
+          code: (t) => `if (${raw}) queueMicrotask(() => ${t}.focus?.());`,
+        });
+        ctx.stats.dynamicSlotsBound++;
+      }
+      continue;
+    }
+    if (step.name === 'draggable') {
+      const lit = a0 ? getStaticLiteral(a0) : { ok: true as const, value: true };
+      if (lit.ok) {
+        attrs.set('draggable', lit.value ? 'true' : 'false');
+      } else if (a0) {
+        ctx.helperImports.add('_attr');
+        const raw = isFnExpr(a0) ? `(${ctx.source.slice(a0.start, a0.end)})()` : `(${ctx.source.slice(a0.start, a0.end)})`;
+        bindings.push({
+          path,
+          code: (t) => `_attr(${t}, "draggable", () => (${raw} ? "true" : "false"));`,
+        });
+        ctx.stats.dynamicSlotsBound++;
+      }
+      continue;
+    }
+    if (step.name === 'border') {
+      if (!a0) {
+        classes.add(ctx.sheet.border('1px solid var(--k-border)'));
+      } else {
+        const lit = getStaticLiteral(a0);
+        if (lit.ok) {
+          classes.add(ctx.sheet.border(String(lit.value)));
+        } else {
+          ctx.helperImports.add('_style');
+          const exprSrc = isFnExpr(a0)
+            ? ctx.source.slice(a0.start, a0.end)
+            : `() => (${ctx.source.slice(a0.start, a0.end)})`;
+          bindings.push({
+            path,
+            code: (t) => `_style(${t}, "border", ${exprSrc});`,
+          });
+          ctx.stats.dynamicSlotsBound++;
+        }
+      }
+      continue;
+    }
+    if (step.name === 'shadow' && a0) {
+      const lit = getStaticLiteral(a0);
+      if (lit.ok) {
+        classes.add(ctx.sheet.shadow(String(lit.value)));
+      } else {
+        ctx.helperImports.add('_style');
+        const exprSrc = isFnExpr(a0)
+          ? ctx.source.slice(a0.start, a0.end)
+          : `() => (${ctx.source.slice(a0.start, a0.end)})`;
+        bindings.push({
+          path,
+          code: (t) => `_style(${t}, "boxShadow", ${exprSrc});`,
+        });
+        ctx.stats.dynamicSlotsBound++;
+      }
+      continue;
+    }
 
     // Potentially reactive modifiers (auto-wrapped into O(1) Signal getters when non-literal!)
     if (step.name === 'tone' && a0) {
@@ -596,7 +746,8 @@ function lowerElement(
         step.name === 'disabled' ||
         step.name === 'checked' ||
         step.name === 'alt' ||
-        step.name === 'placeholder') &&
+        step.name === 'placeholder' ||
+        step.name === 'id') &&
       a0
     ) {
       const lit = getStaticLiteral(a0);
@@ -844,6 +995,9 @@ function lowerElement(
       case 'underline':
         classes.add(ctx.sheet.addStatic('_uline'));
         break;
+      case 'fullWidth':
+        classes.add(ctx.sheet.width('100%'));
+        break;
       case 'placeholder':
         if (!lit.ok) return null;
         attrs.set('placeholder', String(lit.value));
@@ -865,6 +1019,15 @@ function lowerElement(
       default:
         return null;
     }
+  }
+
+  if (hasDropStep && !hasDragOverStep) {
+    ctx.helperImports.add('_on');
+    bindings.push({
+      path,
+      code: (t) => `_on(${t}, "dragover", (_e) => _e.preventDefault());`,
+    });
+    ctx.stats.dynamicSlotsBound++;
   }
 
   let attrStr = '';
@@ -913,10 +1076,17 @@ function emitLoweredCall(res: ElementBuildResult, ctx: LowerCtx): string {
   }
 
   const lines = [`const ${decls.join(', ')};`];
+  // Run `_mount(` child insertions BEFORE `_attr(` / `_style(` bindings so elements like `<select>`
+  // already have their dynamic `<option>` children mounted before `_attr(el, "value", ...)` sets `.value`!
+  const mountLines: string[] = [];
+  const otherLines: string[] = [];
   for (const b of res.bindings) {
     const target = b.path.length === 0 ? '_r' : pathVars.get(b.path.join(','))!;
-    lines.push(b.code(target));
+    const stmt = b.code(target);
+    if (stmt.startsWith('_mount(')) mountLines.push(stmt);
+    else otherLines.push(stmt);
   }
+  lines.push(...mountLines, ...otherLines);
   lines.push('return _r;');
   return `(() => { ${lines.join(' ')} })()`;
 }
@@ -934,15 +1104,16 @@ export function compileKanso(
   };
 
   if (!code.includes('@kanso/core')) {
-    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], topLevelModels: [], transformed: false };
   }
 
   const parsed = parseSync(id, code);
   if (parsed.errors.length > 0) {
-    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], topLevelModels: [], transformed: false };
   }
 
   const primAliases = new Map<string, string>();
+  const modelAliases = new Set<string>();
   const viewAliases = new Set<string>();
   const matchAliases = new Set<string>();
   const listAliases = new Set<string>();
@@ -962,6 +1133,7 @@ export function compileKanso(
             const localName = spec.local?.name;
             if (importedName && localName) {
               if (importedName in PRIMITIVE_META) primAliases.set(localName, importedName);
+              if (importedName === 'model') modelAliases.add(localName);
               if (importedName === 'view') viewAliases.add(localName);
               if (importedName === 'Match') matchAliases.add(localName);
               if (importedName === 'List') listAliases.add(localName);
@@ -976,8 +1148,43 @@ export function compileKanso(
     }
   }
 
+  // Extract STRICTLY module top-level `model(...)` and `Blueprint.create(...)` variable bindings for HMR
+  // (never matches function-scoped or component-local `.create()` instances!)
+  const topLevelModels: string[] = [];
+  const isModelOrCreateInit = (expr: AstNode | null | undefined): boolean => {
+    if (!expr || expr.type !== 'CallExpression') return false;
+    if (
+      expr.callee?.type === 'MemberExpression' &&
+      !expr.callee.computed &&
+      expr.callee.property?.name === 'create' &&
+      expr.callee.object?.type === 'Identifier'
+    ) {
+      return true;
+    }
+    let cur: AstNode = expr;
+    while (cur.type === 'CallExpression' && cur.callee?.type === 'MemberExpression') {
+      cur = cur.callee.object;
+    }
+    return cur.type === 'CallExpression' && cur.callee?.type === 'Identifier' && modelAliases.has(cur.callee.name);
+  };
+
+  for (const stmt of (parsed.program as AstNode).body) {
+    const varDecl =
+      stmt.type === 'VariableDeclaration'
+        ? stmt
+        : stmt.type === 'ExportNamedDeclaration' && stmt.declaration?.type === 'VariableDeclaration'
+          ? stmt.declaration
+          : null;
+    if (!varDecl) continue;
+    for (const d of varDecl.declarations ?? []) {
+      if (d.id?.type === 'Identifier' && isModelOrCreateInit(d.init)) {
+        topLevelModels.push(d.id.name);
+      }
+    }
+  }
+
   if (primAliases.size === 0 && whenAliases.size === 0 && forAliases.size === 0) {
-    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], topLevelModels, transformed: false };
   }
 
   const localSheet = sharedSheet ?? new AtomicCssSheet();
@@ -1246,7 +1453,7 @@ export function compileKanso(
   visitTop(parsed.program as AstNode);
 
   if (templates.length === 0 && helperImports.size === 0) {
-    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings, transformed: false };
+    return { code, map: null, css: '', rules: [], stats: emptyStats, warnings, topLevelModels, transformed: false };
   }
 
   stats.atomicRulesGenerated = localSheet.sizeCount - prevRuleCount;
@@ -1272,6 +1479,7 @@ export function compileKanso(
     rules,
     stats,
     warnings,
+    topLevelModels,
     transformed: true,
   };
 }
