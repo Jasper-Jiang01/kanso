@@ -9,14 +9,21 @@ import {
   type Owner,
   type Signal,
 } from './signal.js';
-import { RENDER_SYMBOL, _on, type Renderable, type RenderableObject } from './dom.js';
+import {
+  RENDER_SYMBOL,
+  _itemProxy,
+  _on,
+  type ReactiveItem,
+  type Renderable,
+  type RenderableObject,
+} from './dom.js';
 
 export interface VirtualListOptions<T> {
-  items: () => T[];
+  items: T[] | (() => T[]);
   itemHeight: number;
   height: number;
   overscan?: number;
-  renderItem: (item: () => T, index: () => number) => Renderable;
+  renderItem: (item: ReactiveItem<T>, index: () => number) => Renderable;
 }
 
 interface PoolSlot<T> {
@@ -82,7 +89,7 @@ export function VirtualList<T>(opts: VirtualListOptions<T>): RenderableObject {
           wrapper.style.height = `${rowH}px`;
 
           const children = runWithOwner(owner, () =>
-            toNodeList(opts.renderItem(itemSig, indexSig))
+            toNodeList(opts.renderItem(_itemProxy(itemSig), indexSig))
           );
           for (const c of children) wrapper.appendChild(c);
           runway.appendChild(wrapper);
@@ -94,7 +101,7 @@ export function VirtualList<T>(opts: VirtualListOptions<T>): RenderableObject {
       };
 
       createEffect(() => {
-        const list = opts.items();
+        const list = typeof opts.items === 'function' ? opts.items() : opts.items;
         const total = list.length;
         const scrollTop = scrollTopSig();
 

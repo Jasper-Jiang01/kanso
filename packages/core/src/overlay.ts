@@ -10,7 +10,7 @@ import { RENDER_SYMBOL, _on, type Renderable, type RenderableObject } from './do
 import type { VariantToken } from './styles.js';
 
 export interface DialogOptions {
-  open: () => boolean;
+  open: boolean | (() => boolean);
   onClose?: () => void;
   title?: string;
   ariaLabel?: string;
@@ -65,13 +65,15 @@ export function Dialog(opts: DialogOptions): RenderableObject {
         lastFocus = null;
       };
 
+      const readOpen = () => (typeof opts.open === 'function' ? opts.open() : opts.open);
+
       _on(dlg, 'cancel', (e) => {
         e.preventDefault();
         opts.onClose?.();
       });
 
       _on(dlg, 'close', () => {
-        if (opts.open()) opts.onClose?.();
+        if (readOpen()) opts.onClose?.();
       });
 
       if (opts.closeOnBackdrop !== false) {
@@ -81,7 +83,7 @@ export function Dialog(opts: DialogOptions): RenderableObject {
       }
 
       createEffect(() => {
-        const isOpen = opts.open();
+        const isOpen = readOpen();
         if (isOpen) {
           if (!dlg.open && !dlg.hasAttribute('open')) {
             lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;

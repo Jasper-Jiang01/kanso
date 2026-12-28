@@ -30,7 +30,8 @@ export const TopUtilityBar = view(TaobaoMallModel, (m) =>
     .padX(20)
     .padY(6)
     .children(
-      Row({ gap: 14, align: 'center', wrap: true }).children(
+      Row(
+        { gap: 14, align: 'center', wrap: true },
         Text('中国大陆').font(12).tone('muted'),
         Text('Hi，简素体验官').font(12).bold().color('#ff5000'),
         Badge('88VIP').bg('#1c1917').color('#fcd34d'),
@@ -38,20 +39,23 @@ export const TopUtilityBar = view(TaobaoMallModel, (m) =>
           label: '📱 手机逛淘宝',
           variant: 'ghost',
           content: () =>
-            Column({ gap: 6, pad: 6 }).width(200).children(
-              Text('淘宝 App 扫码体验').bold().font(13),
-              Text('当前页面由 Kanso 纯 TS 零 JSX 架构驱动，无虚拟 DOM、无 CSS 文件。')
-                .font(12)
-                .tone('muted'),
-              Badge(
-                `AOT 模板: ${kansoStats.templatesExtracted} · 蒸发节点: ${kansoStats.staticNodesEvaporated}`
-              ).mono()
-            ),
+            Column({ gap: 6, pad: 6 })
+              .width(200)
+              .children(
+                Text('淘宝 App 扫码体验').bold().font(13),
+                Text('当前页面由 Kanso 纯 TS 零 JSX 架构驱动，无虚拟 DOM、无 CSS 文件。')
+                  .font(12)
+                  .tone('muted'),
+                Badge(
+                  `AOT 模板: ${kansoStats.templatesExtracted} · 蒸发节点: ${kansoStats.staticNodesEvaporated}`
+                ).mono()
+              ),
         })
       ),
 
-      Row({ gap: 12, align: 'center', wrap: true }).children(
-        Text(() =>
+      Row(
+        { gap: 12, align: 'center', wrap: true },
+        Text(
           m.crossStoreDiscount > 0
             ? `🔥 已触发跨店满减 -¥${m.crossStoreDiscount}`
             : `🔥 跨店每满 ¥300 减 ¥40（还差 ¥${m.nextTierGap}）`
@@ -60,16 +64,16 @@ export const TopUtilityBar = view(TaobaoMallModel, (m) =>
           .color('#ff0036')
           .bold(),
 
-        Button(() => `♥ 收藏夹 (${m.favorites.length})`)
+        Button(`♥ 收藏夹 (${m.favorites.length})`)
           .variant('ghost')
           .onPress(() => m.showToast(`当前共收藏 ${m.favorites.length} 件心仪宝贝`)),
 
-        Button(() => `🛒 购物车 (${m.cartTotalQty})`)
+        Button(`🛒 购物车 (${m.cartTotalQty})`)
           .variant('primary')
           .id('open-cart-btn')
           .onPress(m.openCart),
 
-        Button(() => (getTheme() === 'light' ? '🌙 深色' : '☀️ 浅色'))
+        Button(getTheme() === 'light' ? '🌙 深色' : '☀️ 浅色')
           .variant('secondary')
           .onPress(() => {
             toggleTheme();
@@ -96,7 +100,8 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
             .pointer()
             .onPress(m.clearFilters)
             .children(
-              Row({ gap: 8, align: 'center' }).children(
+              Row(
+                { gap: 8, align: 'center' },
                 Text('淘宝').font(32).bold().color('#ff5000'),
                 Badge('Kanso Edition').bg('#fff1e6').color('#ff5000')
               ),
@@ -109,25 +114,26 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
             .maxWidth(680)
             .children(
               // Baobei / Tmall / Shop Tabs
-              Row({ gap: 6 }).padX(12).children(
-                ...SEARCH_TABS.map((t) =>
-                  Box()
-                    .padX(14)
-                    .padY(4)
-                    .radius(999)
-                    .pointer()
-                    .bg(() =>
-                      m.searchTab === t.id
-                        ? t.id === 'tmall'
-                          ? '#ff0036'
-                          : '#ff5000'
-                        : 'transparent'
-                    )
-                    .color(() => (m.searchTab === t.id ? '#ffffff' : 'var(--k-text)'))
-                    .onPress(() => m.setSearchTab(t.id))
-                    .children(Text(t.label).font(13).bold())
-                )
-              ),
+              Row({ gap: 6 })
+                .padX(12)
+                .children(
+                  ...SEARCH_TABS.map((t) =>
+                    Box(Text(t.label).font(13).bold())
+                      .padX(14)
+                      .padY(4)
+                      .radius(999)
+                      .pointer()
+                      .bg(
+                        m.searchTab === t.id
+                          ? t.id === 'tmall'
+                            ? '#ff0036'
+                            : '#ff5000'
+                          : 'transparent'
+                      )
+                      .color(m.searchTab === t.id ? '#ffffff' : 'var(--k-text)')
+                      .onPress(() => m.setSearchTab(t.id))
+                  )
+                ),
 
               // Signature 2px Orange Pill Search Capsule
               Form()
@@ -146,9 +152,9 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
                         .border('none')
                         .bg('transparent')
                         .placeholder('搜索 宝贝 / 机械键盘 / 咖啡机 / 冲锋衣（原生中文 IME 保护）...')
-                        .value(() => m.draftKeyword)
+                        .value(m.draftKeyword)
                         .onInput(m.setDraftKeyword),
-                      MatchResetBtn(m),
+                      Button('清空').variant('ghost').onPress(m.clearFilters),
                       Button('搜 索')
                         .type('submit')
                         .id('taobao-search-submit')
@@ -164,24 +170,26 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
                 ),
 
               // Hot Search Tags Row
-              Row({ gap: 8, wrap: true }).padX(10).children(
-                ...HOT_KEYWORDS.map((hk) =>
-                  Row({ gap: 3, align: 'center' })
-                    .pointer()
-                    .padX(8)
-                    .padY(2)
-                    .radius(999)
-                    .bg('var(--k-subtle)')
-                    .hover({ color: '#ff5000' })
-                    .onPress(() => m.pickHotKeyword(hk.word))
-                    .children(
+              Row({ gap: 8, wrap: true })
+                .padX(10)
+                .children(
+                  ...HOT_KEYWORDS.map((hk) =>
+                    Row(
+                      { gap: 3, align: 'center' },
                       Text(hk.word)
                         .font(12)
                         .color(hk.hot ? '#ff5000' : 'var(--k-muted)'),
                       hk.hot ? Text('热').font(10).bold().color('#ff0036') : null
                     )
+                      .pointer()
+                      .padX(8)
+                      .padY(2)
+                      .radius(999)
+                      .bg('var(--k-subtle)')
+                      .hover({ color: '#ff5000' })
+                      .onPress(() => m.pickHotKeyword(hk.word))
+                  )
                 )
-              )
             ),
 
           // 3. Right Assurance Promo Mini-Card
@@ -194,7 +202,7 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
             .children(
               Badge('百亿补贴 · 正品险').bg('#ff0036').color('#ffffff'),
               Text('官方直降 · 买贵必赔').font(12).bold(),
-              Text(() => `AbortSignal 已护航拦截 ${m.abortedRequests} 次旧请求`)
+              Text(`AbortSignal 已护航拦截 ${m.abortedRequests} 次旧请求`)
                 .font(11)
                 .mono()
                 .tone('muted')
@@ -202,9 +210,3 @@ export const MainSearchHeader = view(TaobaoMallModel, (m) =>
         )
     )
 );
-
-function MatchResetBtn(m: typeof TaobaoMallModel) {
-  return Button('清空')
-    .variant('ghost')
-    .onPress(m.clearFilters);
-}

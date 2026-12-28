@@ -58,17 +58,16 @@ let flushScheduled = false;
 let flushing = false;
 const effectQueue: EffectNode[] = [];
 
-const makeOwner = (p: Owner | null, eh: ErrorHandler | null = null): Owner => {
+export const createChildOwner = (
+  p: Owner | null = activeOwner,
+  eh: ErrorHandler | null = null
+): Owner => {
   const o: Owner = { p, ch: null, c: null, ef: null, eh, z: false };
   if (p) (p.ch ??= new Set()).add(o);
   return o;
 };
 
 export const getOwner = (): Owner | null => activeOwner;
-export const createChildOwner = (
-  p: Owner | null = activeOwner,
-  eh: ErrorHandler | null = null
-): Owner => makeOwner(p, eh);
 
 export let _ex: ExitRunner | null = null;
 export const _setEx = (fn: ExitRunner): void => {
@@ -100,7 +99,7 @@ export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
 }
 
 export function createRoot<T>(fn: (dispose: () => void) => T): T {
-  const o = makeOwner(null);
+  const o = createChildOwner(null);
   return runWithOwner(o, () => fn(() => disposeOwner(o)));
 }
 
@@ -260,7 +259,7 @@ function flushEffects(): void {
   }
 }
 
-export const flushSync = (): void => flushEffects();
+export const flushSync: () => void = flushEffects;
 
 export function batch<T>(fn: () => T): T {
   batchDepth++;
@@ -295,10 +294,7 @@ export function createSignal<T>(initialValue: T): Signal<T> {
     if (Object.is(n.x, val)) return;
     n.x = val;
     n.v++;
-    if (n.s.size) {
-      const snap = [...n.s];
-      for (let i = 0; i < snap.length; i++) markSub(snap[i], DIRTY);
-    }
+    if (n.s.size) for (const s of [...n.s]) markSub(s, DIRTY);
   };
   const sig = get as Signal<T>;
   sig.get = get;

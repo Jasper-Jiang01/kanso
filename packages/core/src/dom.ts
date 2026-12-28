@@ -82,18 +82,19 @@ export const _text = (n: Text, g: () => unknown): void =>
 
 export const _attr = (el: Element, k: string, g: () => unknown): void =>
   bind(g, (v) => {
+    const e = el as unknown as Record<string, unknown>;
     if (k === 'value' && k in el) {
-      if (composingSet.has(el)) return;
-      const s = v == null ? '' : String(v);
-      if ((el as HTMLInputElement).value !== s) (el as HTMLInputElement).value = s;
-    } else if (k in el && typeof (el as unknown as Record<string, unknown>)[k] === 'boolean') {
-      (el as unknown as Record<string, unknown>)[k] = Boolean(v);
-    } else if (v == null || v === false) el.removeAttribute(k);
+      if (!composingSet.has(el)) {
+        const s = String(v ?? '');
+        if (e.value !== s) e.value = s;
+      }
+    } else if (k in el && typeof e[k] === 'boolean') e[k] = !!v;
+    else if (v == null || v === false) el.removeAttribute(k);
     else el.setAttribute(k, v === true ? '' : String(v));
   });
 
 export const _class = (el: Element, cls: string, g: () => boolean): void =>
-  bind(g, (v) => el.classList.toggle(cls, Boolean(v)));
+  bind(g, (v) => el.classList.toggle(cls, !!v));
 
 export const _className = (el: Element, base: string, g: () => string): void =>
   bind(g, (d) => (el.className = d ? (base ? `${base} ${d}` : String(d)) : base));
@@ -123,8 +124,7 @@ export const _input = (el: Element, fn: (value: string, e: Event) => void): void
 
 export function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof DocumentFragment) return [...v.childNodes];
-  if (v instanceof Node) return [v];
+  if (v instanceof Node) return v.nodeType === 11 ? [...v.childNodes] : [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
   return [document.createTextNode(String(v))];
@@ -143,11 +143,12 @@ export const _fragAnchor = () => {
 };
 
 const noH = <T>(fn: () => T): T => {
-  const s = _hyd(null);
+  const s = hCur;
+  hCur = null;
   try {
     return fn();
   } finally {
-    _hyd(s);
+    hCur = s;
   }
 };
 
@@ -213,22 +214,24 @@ export interface BooleanBranches {
 }
 
 export function Match<T>(source: Resource<T>, branches: ResourceBranches<T>): RenderableObject;
-export function Match(source: () => boolean, branches: BooleanBranches): RenderableObject;
+export function Match(source: boolean | (() => boolean), branches: BooleanBranches): RenderableObject;
 export function Match<T>(
-  src: Resource<T> | (() => boolean),
+  src: Resource<T> | boolean | (() => boolean),
   br: ResourceBranches<T> | BooleanBranches
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
       const [frag, anchor] = _fragAnchor();
       const swap = _createSwapper(anchor);
+      let prev: unknown = RENDER_SYMBOL;
       createEffect(() => {
-        if (typeof src === 'function') {
-          const b = br as BooleanBranches;
-          swap(src() ? b.then : b.else);
+        if (typeof src !== 'object') {
+          const b = br as BooleanBranches,
+            fn = (typeof src === 'function' ? src() : src) ? b.then : b.else;
+          if (fn !== prev) swap((prev = fn) as (() => Renderable) | undefined);
         } else {
-          const b = br as ResourceBranches<T>;
-          const st = src.status;
+          const b = br as ResourceBranches<T>,
+            st = src.status;
           swap(
             st === 'loading'
               ? b.loading
@@ -274,10 +277,24 @@ interface ListEntry<T> {
   j: number;
 }
 
+export type ReactiveItem<T> = (() => T) & (T extends object ? Readonly<T> : unknown);
+
+export const _itemProxy = <T>(sig: Signal<T>): ReactiveItem<T> =>
+  new Proxy(sig as unknown as ReactiveItem<T>, {
+    get: (t, k) => {
+      const c = t();
+      return (
+        c && typeof c === 'object' && k in (c as object)
+          ? (c as Record<PropertyKey, unknown>)
+          : (t as unknown as Record<PropertyKey, unknown>)
+      )[k];
+    },
+  });
+
 export function List<T>(
-  itemsFn: () => T[],
+  itemsFn: T[] | (() => T[]),
   keyFn: (item: T, index: number) => string | number,
-  renderItem: (item: () => T, index: () => number) => Renderable
+  renderItem: (item: ReactiveItem<T>, index: () => number) => Renderable
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
@@ -287,7 +304,7 @@ export function List<T>(
       const drop = (e: ListEntry<T>, imm?: boolean) => leaveNodes(e.o, e.n, imm);
 
       createEffect(() => {
-        const items = itemsFn();
+        const items = typeof itemsFn === 'function' ? itemsFn() : itemsFn;
         const parent = anchor.parentNode!;
         const len = items.length;
         const next = new Array<ListEntry<T>>(len);
@@ -307,7 +324,8 @@ export function List<T>(
               const o = createChildOwner();
               const x = createSignal(item);
               const idx = createSignal(i);
-              const built = runWithOwner(o, () => toNodes(renderItem(x, idx)));
+              const px = _itemProxy(x);
+              const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
               const n = built.length ? built : [cmt()];
               e = { k, o, n, x, i: idx, j: i };
               map[i] = -1;
@@ -348,11 +366,11 @@ export function List<T>(
 export function view<M>(model: M, render: (m: M) => Renderable): () => RenderableObject;
 export function view(render: () => Renderable): () => RenderableObject;
 export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Renderable) {
-  const fn = render ? () => render(mOrFn as M) : (mOrFn as () => Renderable);
   return (): RenderableObject => ({
     [RENDER_SYMBOL]() {
-      const o = createChildOwner();
-      const nodes = runWithOwner(o, () => toNodes(fn()));
+      const nodes = runWithOwner(createChildOwner(), () =>
+        toNodes(render ? render(mOrFn as M) : (mOrFn as () => Renderable)())
+      );
       if (nodes.length === 1) return nodes[0];
       const f = document.createDocumentFragment();
       f.append(...nodes);

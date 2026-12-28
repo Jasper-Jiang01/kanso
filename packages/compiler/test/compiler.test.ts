@@ -130,7 +130,7 @@ export const FormView = view({} as any, (m: any) =>
         Checkbox().checked(() => m.ok)
       ),
       Button('提交').type('submit').hover({ translateY: -1, opacity: 0.95 }),
-      Text(m.unwrappedTitle)
+      Text('StaticCheck').pad(m.unwrappedPad)
     )
 );
 `;
@@ -144,10 +144,102 @@ export const FormView = view({} as any, (m: any) =>
     expect(res.css).toContain('@media(min-width:768px)');
     expect(res.css).toContain(':hover{');
 
-    // Verify compile-time reactivity lint warning caught unwrapped `m.unwrappedTitle`
+    // Verify compile-time reactivity lint warning caught unwrapped `m.unwrappedPad` on static-only modifier
     expect(res.warnings.length).toBe(1);
-    expect(res.warnings[0].message).toContain('m.unwrappedTitle');
+    expect(res.warnings[0].message).toContain('m.unwrappedPad');
     expect(res.warnings[0].line).toBe(13);
+  });
+
+  it('auto-wraps reactive expressions without () =>, lowers variadic children, .css({...}), and List item property reads', () => {
+    const source = `
+import { Column, Row, Text, Badge, Button, Match, List, view } from '@kanso/core';
+
+export function makeCleanView(m: any) {
+  return view(m, (s: any) =>
+    Column({ gap: 12 },
+      Row({ gap: 8, align: 'center' },
+        Text(\`共 \${s.total} 件\`).bold(),
+        Badge(s.active ? '生效中' : '未激活').bg(s.active ? '#ff5000' : '#cccccc')
+      ),
+      Match(s.total > 0, {
+        then: () => List(
+          s.items,
+          (it: any) => it.id,
+          (it: any) => Row({ gap: 6 },
+            Text(it.title),
+            Text(\`¥\${it.origin}\`).css({ textDecoration: 'line-through', top: s.offsetTop, opacity: 0.7 })
+          )
+        )
+      }),
+      Button('提交').disabled(s.submitting)
+    )
+  )();
+}
+`;
+    const res = compileKanso(source, 'clean-view.ts');
+    expect(res.transformed).toBe(true);
+    expect(res.warnings).toEqual([]); // zero false-positive warnings on auto-reactive slots!
+    expect(res.code).toContain('_tpl(');
+    expect(res.code).toContain('() => (`共 ${s.total} 件`)');
+    expect(res.code).toContain('() => (s.total > 0)');
+    expect(res.code).toContain('() => (s.items)');
+    expect(res.code).toContain('() => (it.title)');
+    expect(res.css).toContain('text-decoration:line-through');
+    expect(res.css).toContain('opacity:0.7');
+
+    // Execute the AOT-compiled output directly in happy-dom and verify O(1) reactive DOM updates!
+    const runnableSrc = res.code.replace(/import\s+[^;]+;/g, '');
+    const js = transformSync(runnableSrc, { loader: 'ts', format: 'esm' }).code;
+    const moduleBody =
+      js
+        .replace(/export\s+function\s+makeCleanView/, 'function makeCleanView')
+        .replace(/export\s*\{[^}]*\};?/g, '') + '\nreturn makeCleanView;';
+
+    const helperNames = ['_tpl', '_walk', '_text', '_attr', '_class', '_style', '_on', '_mount', 'Match', 'List', 'view'];
+    const makeCleanView = new Function(
+      ...helperNames,
+      moduleBody
+    )(...helperNames.map((n) => (runtime as Record<string, unknown>)[n])) as (m: any) => runtime.Renderable;
+
+    const m = model({
+      total: 1,
+      active: true,
+      submitting: false,
+      offsetTop: 58,
+      items: [{ id: 1, title: '淘宝好物', origin: 199 }],
+    }).actions((s) => ({
+      mutate() {
+        s.total = 2;
+        s.active = false;
+        s.submitting = true;
+        s.offsetTop = 72;
+        s.items = [{ id: 1, title: '天猫旗舰好物', origin: 299 }];
+      },
+    }));
+
+    const root = document.createElement('div');
+    const dispose = runtime.mount(() => makeCleanView(m), root);
+
+    expect(root.textContent).toContain('共 1 件');
+    expect(root.textContent).toContain('生效中');
+    expect(root.textContent).toContain('淘宝好物');
+    expect(root.textContent).toContain('¥199');
+    expect((root.querySelector('button') as HTMLButtonElement).disabled).toBe(false);
+    const strikeEl = Array.from(root.querySelectorAll('p')).find((p) => p.textContent === '¥199') as HTMLElement;
+    expect(strikeEl.style.top).toBe('58px');
+
+    m.mutate();
+    runtime.flushSync();
+
+    expect(root.textContent).toContain('共 2 件');
+    expect(root.textContent).toContain('未激活');
+    expect(root.textContent).toContain('天猫旗舰好物');
+    expect(root.textContent).toContain('¥299');
+    expect((root.querySelector('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(strikeEl.style.top).toBe('72px');
+
+    dispose();
+    m.dispose();
   });
 
   it('handles SpreadElement (...arr.map) in .children(), dynamic .alt(), and preserves full chain on unknown modifier fallback', () => {

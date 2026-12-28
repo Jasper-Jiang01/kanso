@@ -47,6 +47,45 @@ export interface ResponsiveSpec {
   direction?: 'row' | 'column';
 }
 
+type CssStyleKey = Exclude<
+  keyof CSSStyleDeclaration,
+  | 'length'
+  | 'parentRule'
+  | 'getPropertyPriority'
+  | 'getPropertyValue'
+  | 'item'
+  | 'removeProperty'
+  | 'setProperty'
+  | number
+>;
+
+export type CssProps = {
+  [K in CssStyleKey]?: MaybeReactive<string | number>;
+} & Record<`--${string}`, MaybeReactive<string | number>>;
+
+const UNITLESS_CSS_PROPS = new Set([
+  'zIndex',
+  'opacity',
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'fontWeight',
+  'lineHeight',
+  'order',
+  'zoom',
+  'scale',
+  'gridColumn',
+  'gridRow',
+  'aspectRatio',
+]);
+
+function formatCssPropValue(prop: string, val: string | number): string {
+  if (typeof val === 'number' && val !== 0 && !prop.startsWith('--') && !UNITLESS_CSS_PROPS.has(prop)) {
+    return `${val}px`;
+  }
+  return String(val);
+}
+
 const runtimeInjectedRules = new Set<string>();
 function injectRuntimeRule(key: string, cssRule: string): void {
   if (typeof document === 'undefined' || runtimeInjectedRules.has(key)) return;
@@ -304,6 +343,10 @@ export class ViewBuilder implements RenderableObject {
   }
   class(v: string): this {
     this._mods.push({ kind: 'class', val: v });
+    return this;
+  }
+  css(styles: CssProps): this {
+    this._mods.push({ kind: 'css', val: styles });
     return this;
   }
   onPress(fn: (e: MouseEvent) => void): this {
@@ -591,6 +634,20 @@ export class ViewBuilder implements RenderableObject {
             if (c) el.classList.add(c);
           }
           break;
+        case 'css': {
+          const styleObj = v as Record<string, MaybeReactive<string | number> | undefined>;
+          for (const [prop, rawVal] of Object.entries(styleObj)) {
+            if (rawVal === undefined) continue;
+            if (typeof rawVal === 'function') {
+              _style(el, prop, () => formatCssPropValue(prop, (rawVal as () => string | number)()));
+            } else {
+              const formatted = formatCssPropValue(prop, rawVal);
+              if (prop.startsWith('--')) el.style.setProperty(prop, formatted);
+              else (el.style as unknown as Record<string, string>)[prop] = formatted;
+            }
+          }
+          break;
+        }
         case 'onPress':
           _on(el, 'click', v as EventListener);
           break;
@@ -645,11 +702,44 @@ export class ViewBuilder implements RenderableObject {
   }
 }
 
-export const Column = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-col', opts);
-export const Row = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-row', opts);
-export const Stack = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-stack', opts);
-export const Grid = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-grid', opts);
-export const Box = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('div', 'k-box', opts);
+export interface ContainerFactory {
+  (opts?: LayoutOptions, ...children: Renderable[]): ViewBuilder;
+  (...children: Renderable[]): ViewBuilder;
+}
+
+function isLayoutOpts(v: unknown): v is LayoutOptions {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    !(RENDER_SYMBOL in v) &&
+    !(v instanceof Node) &&
+    !Array.isArray(v)
+  );
+}
+
+function createContainerFactory(tag: string, baseClass: string): ContainerFactory {
+  return ((...args: unknown[]): ViewBuilder => {
+    if (args.length === 0) return new ViewBuilder(tag, baseClass);
+    const first = args[0];
+    if (isLayoutOpts(first)) {
+      const vb = new ViewBuilder(tag, baseClass, first);
+      if (args.length > 1) vb.children(...(args.slice(1) as Renderable[]));
+      return vb;
+    }
+    if (first === undefined) {
+      const vb = new ViewBuilder(tag, baseClass);
+      if (args.length > 1) vb.children(...(args.slice(1) as Renderable[]));
+      return vb;
+    }
+    return new ViewBuilder(tag, baseClass).children(...(args as Renderable[]));
+  }) as ContainerFactory;
+}
+
+export const Column: ContainerFactory = createContainerFactory('div', 'k-col');
+export const Row: ContainerFactory = createContainerFactory('div', 'k-row');
+export const Stack: ContainerFactory = createContainerFactory('div', 'k-stack');
+export const Grid: ContainerFactory = createContainerFactory('div', 'k-grid');
+export const Box: ContainerFactory = createContainerFactory('div', 'k-box');
 export const Text = (content: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('p', 'k-text', {}, content);
 export const Badge = (content: MaybeReactive<string | number>): ViewBuilder =>
@@ -665,7 +755,7 @@ export const Checkbox = (): ViewBuilder =>
   new ViewBuilder('input', 'k-checkbox').type('checkbox');
 export const Label = (content?: MaybeReactive<string | number>): ViewBuilder =>
   new ViewBuilder('label', 'k-label', {}, content);
-export const Form = (opts?: LayoutOptions): ViewBuilder => new ViewBuilder('form', 'k-col', opts);
+export const Form: ContainerFactory = createContainerFactory('form', 'k-col');
 export const Image = (src: MaybeReactive<string>): ViewBuilder =>
   new ViewBuilder('img', 'k-img', {}, undefined, src);
 export const Divider = (): ViewBuilder => new ViewBuilder('hr', 'k-hr');

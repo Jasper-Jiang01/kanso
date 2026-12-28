@@ -240,6 +240,12 @@ export class AtomicCssSheet {
   shadow(v: string): string {
     return this.addRaw(`_sd_${sanitizeToken(v)}`, `box-shadow:${v}`);
   }
+  customCss(kebabProp: string, val: string): string {
+    return this.addRaw(
+      `_cs_${sanitizeToken(kebabProp)}_${sanitizeToken(val)}`,
+      `${kebabProp}:${val}`
+    );
+  }
 
   pseudoState(pseudo: 'hover' | 'focus' | 'active', spec: StateStyleSpec): string[] {
     const prefix = pseudo === 'hover' ? '_hv' : pseudo === 'focus' ? '_fc' : '_ac';

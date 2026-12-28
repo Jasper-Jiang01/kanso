@@ -65,6 +65,35 @@ const PRIMITIVE_META: Record<string, PrimitiveMeta> = {
 
 const VOID_TAGS = new Set(['input', 'img', 'hr', 'br']);
 
+const LAYOUT_OPT_KEYS = new Set(['gap', 'pad', 'align', 'justify', 'wrap', 'cols']);
+
+const UNITLESS_CSS_PROPS = new Set([
+  'zIndex',
+  'opacity',
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'fontWeight',
+  'lineHeight',
+  'order',
+  'zoom',
+  'scale',
+  'gridColumn',
+  'gridRow',
+  'aspectRatio',
+]);
+
+function camelToKebabCss(prop: string): string {
+  return prop.startsWith('--') ? prop : prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+}
+
+function formatStaticCssVal(prop: string, val: string | number | boolean): string {
+  if (typeof val === 'number' && val !== 0 && !prop.startsWith('--') && !UNITLESS_CSS_PROPS.has(prop)) {
+    return `${val}px`;
+  }
+  return String(val);
+}
+
 function escapeHtml(str: string): string {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -223,6 +252,7 @@ interface LowerCtx {
   primAliases: Map<string, string>;
   reactiveParams: Set<string>;
   warnings: CompileWarning[];
+  seenWarnings: Set<string>;
   helperImports: Set<string>;
   templates: string[];
   stats: CompileStats;
@@ -238,6 +268,9 @@ function warnUnwrappedRead(ctx: LowerCtx, argNode: AstNode | undefined, contextN
   if (!argNode || isFnExpr(argNode)) return;
   const hit = findDirectParamMemberRead(argNode, ctx.reactiveParams);
   if (hit) {
+    const dedupKey = `${argNode.start}:${contextName}:${hit}`;
+    if (ctx.seenWarnings.has(dedupKey)) return;
+    ctx.seenWarnings.add(dedupKey);
     const { line, column } = offsetToLineCol(ctx.source, argNode.start);
     ctx.warnings.push({
       message: `[Kanso] Unwrapped reactive model read "${hit}" in ${contextName}. Wrap reactive values in an arrow function: () => ${hit}`,
@@ -279,7 +312,6 @@ function lowerElement(
       childNodesHtml.push(escapeHtml(String(lit.value)));
       childIndex++;
     } else {
-      warnUnwrappedRead(ctx, arg, `${chain.primitiveName}(...)`);
       childNodesHtml.push(' ');
       const textPath = [...path, childIndex];
       childIndex++;
@@ -290,6 +322,34 @@ function lowerElement(
       bindings.push({
         path: textPath,
         code: (t) => `_text(${t}, ${exprSrc});`,
+      });
+      ctx.stats.dynamicSlotsBound++;
+    }
+  };
+
+  const appendChildAst = (child: AstNode) => {
+    const lit = getStaticLiteral(child);
+    if (lit.ok) {
+      if (lit.value === false || lit.value === true) return;
+      childNodesHtml.push(escapeHtml(String(lit.value)));
+      childIndex++;
+      return;
+    }
+    const loweredChild = lowerElement(child, [...path, childIndex], ctx);
+    if (loweredChild) {
+      childNodesHtml.push(loweredChild.html);
+      bindings.push(...loweredChild.bindings);
+      childIndex++;
+    } else {
+      childNodesHtml.push('<!---->');
+      const anchorPath = [...path, childIndex];
+      childIndex++;
+      ctx.helperImports.add('_mount');
+      const targetExpr = child.type === 'SpreadElement' && child.argument ? child.argument : child;
+      const exprSrc = ctx.rewriteNestedExpr(targetExpr);
+      bindings.push({
+        path: anchorPath,
+        code: (t) => `_mount(${t}, ${exprSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -312,7 +372,6 @@ function lowerElement(
     if (lit.ok) {
       attrs.set('src', String(lit.value));
     } else {
-      warnUnwrappedRead(ctx, arg, 'Image(...)');
       ctx.helperImports.add('_attr');
       const exprSrc = isFnExpr(arg)
         ? ctx.source.slice(arg.start, arg.end)
@@ -323,36 +382,56 @@ function lowerElement(
       });
       ctx.stats.dynamicSlotsBound++;
     }
-  } else if (chain.rootArgs[0]?.type === 'ObjectExpression') {
-    for (const prop of chain.rootArgs[0].properties ?? []) {
-      if (prop.type !== 'Property' || prop.computed) return null;
-      const key = prop.key?.name ?? prop.key?.value;
-      const lit = getStaticLiteral(prop.value);
-      if (!lit.ok) {
-        warnUnwrappedRead(ctx, prop.value, `${chain.primitiveName}({ ${key} })`);
-        return null;
-      }
-      switch (key) {
-        case 'gap':
-          classes.add(ctx.sheet.gap(lit.value as number | string));
-          break;
-        case 'pad':
-          classes.add(ctx.sheet.pad(lit.value as number | string));
-          break;
-        case 'align':
-          classes.add(ctx.sheet.addStatic(`_al_${lit.value}`));
-          break;
-        case 'justify':
-          classes.add(ctx.sheet.addStatic(`_ju_${lit.value}`));
-          break;
-        case 'wrap':
-          if (lit.value) classes.add(ctx.sheet.addStatic('_wrap'));
-          break;
-        case 'cols':
-          classes.add(ctx.sheet.cols(lit.value as number | string));
-          break;
-        default:
+  } else if (chain.rootArgs.length > 0) {
+    const firstArg = chain.rootArgs[0];
+    const isOptsObj =
+      firstArg?.type === 'ObjectExpression' &&
+      (firstArg.properties ?? []).every(
+        (p: AstNode) =>
+          p.type === 'Property' &&
+          !p.computed &&
+          LAYOUT_OPT_KEYS.has(String(p.key?.name ?? p.key?.value ?? ''))
+      );
+
+    if (isOptsObj) {
+      for (const prop of firstArg.properties ?? []) {
+        const key = prop.key?.name ?? prop.key?.value;
+        const lit = getStaticLiteral(prop.value);
+        if (!lit.ok) {
+          warnUnwrappedRead(ctx, prop.value, `${chain.primitiveName}({ ${key} })`);
           return null;
+        }
+        switch (key) {
+          case 'gap':
+            classes.add(ctx.sheet.gap(lit.value as number | string));
+            break;
+          case 'pad':
+            classes.add(ctx.sheet.pad(lit.value as number | string));
+            break;
+          case 'align':
+            classes.add(ctx.sheet.addStatic(`_al_${lit.value}`));
+            break;
+          case 'justify':
+            classes.add(ctx.sheet.addStatic(`_ju_${lit.value}`));
+            break;
+          case 'wrap':
+            if (lit.value) classes.add(ctx.sheet.addStatic('_wrap'));
+            break;
+          case 'cols':
+            classes.add(ctx.sheet.cols(lit.value as number | string));
+            break;
+        }
+      }
+      for (let i = 1; i < chain.rootArgs.length; i++) {
+        appendChildAst(chain.rootArgs[i]);
+      }
+    } else if (firstArg?.type === 'ObjectExpression') {
+      // Unknown option key inside first ObjectExpression -> bail out cleanly
+      return null;
+    } else {
+      // Direct variadic children: `Row(Text('A'), Text('B'))`
+      for (const child of chain.rootArgs) {
+        appendChildAst(child);
       }
     }
   }
@@ -364,29 +443,34 @@ function lowerElement(
 
     if (step.name === 'children') {
       for (const child of step.args) {
-        const lit = getStaticLiteral(child);
+        appendChildAst(child);
+      }
+      continue;
+    }
+
+    if (step.name === 'css' && a0) {
+      if (a0.type !== 'ObjectExpression') return null;
+      for (const p of a0.properties ?? []) {
+        if (p.type !== 'Property' || p.computed) return null;
+      }
+      for (const p of a0.properties ?? []) {
+        const rawKey = String(p.key?.name ?? p.key?.value);
+        const kebab = camelToKebabCss(rawKey);
+        const lit = getStaticLiteral(p.value);
         if (lit.ok) {
-          if (lit.value === false || lit.value === true) continue;
-          childNodesHtml.push(escapeHtml(String(lit.value)));
-          childIndex++;
-          continue;
-        }
-        const loweredChild = lowerElement(child, [...path, childIndex], ctx);
-        if (loweredChild) {
-          childNodesHtml.push(loweredChild.html);
-          bindings.push(...loweredChild.bindings);
-          childIndex++;
+          classes.add(ctx.sheet.customCss(kebab, formatStaticCssVal(rawKey, lit.value)));
         } else {
-          childNodesHtml.push('<!---->');
-          const anchorPath = [...path, childIndex];
-          childIndex++;
-          ctx.helperImports.add('_mount');
-          // Unwrap SpreadElement (`...items.map(...)`) to pass the array as single Renderable[] arg to _mount!
-          const targetExpr = child.type === 'SpreadElement' && child.argument ? child.argument : child;
-          const exprSrc = ctx.rewriteNestedExpr(targetExpr);
+          ctx.helperImports.add('_style');
+          const rawExpr = isFnExpr(p.value)
+            ? `(${ctx.source.slice(p.value.start, p.value.end)})()`
+            : `(${ctx.source.slice(p.value.start, p.value.end)})`;
+          const needsPx = !rawKey.startsWith('--') && !UNITLESS_CSS_PROPS.has(rawKey);
+          const getterSrc = needsPx
+            ? `() => { const _v = ${rawExpr}; return typeof _v === "number" && _v !== 0 ? _v + "px" : String(_v); }`
+            : `() => String(${rawExpr})`;
           bindings.push({
-            path: anchorPath,
-            code: (t) => `_mount(${t}, ${exprSrc});`,
+            path,
+            code: (t) => `_style(${t}, ${JSON.stringify(rawKey)}, ${getterSrc});`,
           });
           ctx.stats.dynamicSlotsBound++;
         }
@@ -448,13 +532,12 @@ function lowerElement(
       continue;
     }
 
-    // Potentially reactive modifiers
+    // Potentially reactive modifiers (auto-wrapped into O(1) Signal getters when non-literal!)
     if (step.name === 'tone' && a0) {
       const lit = getStaticLiteral(a0);
       if (lit.ok) {
         classes.add(ctx.sheet.addStatic(`_t_${lit.value}`));
       } else {
-        warnUnwrappedRead(ctx, a0, '.tone(...)');
         ctx.helperImports.add('_style');
         const exprSrc = isFnExpr(a0)
           ? ctx.source.slice(a0.start, a0.end)
@@ -477,7 +560,6 @@ function lowerElement(
             : ctx.sheet.color(String(lit.value))
         );
       } else {
-        warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
         ctx.helperImports.add('_style');
         const prop = step.name === 'bg' ? 'background' : 'color';
         const exprSrc = isFnExpr(a0)
@@ -496,7 +578,6 @@ function lowerElement(
       if (lit.ok) {
         classes.add(ctx.sheet.opacity(Number(lit.value)));
       } else {
-        warnUnwrappedRead(ctx, a0, '.opacity(...)');
         ctx.helperImports.add('_style');
         const exprSrc = isFnExpr(a0)
           ? ctx.source.slice(a0.start, a0.end)
@@ -525,7 +606,6 @@ function lowerElement(
           attrs.set(step.name, String(lit.value));
         }
       } else {
-        warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
         ctx.helperImports.add('_attr');
         const exprSrc = isFnExpr(a0)
           ? ctx.source.slice(a0.start, a0.end)
@@ -546,7 +626,6 @@ function lowerElement(
       if (vLit.ok) {
         attrs.set(attrName, String(vLit.value));
       } else {
-        warnUnwrappedRead(ctx, a1, `.aria("${kLit.value}", ...)`);
         ctx.helperImports.add('_attr');
         const exprSrc = isFnExpr(a1)
           ? ctx.source.slice(a1.start, a1.end)
@@ -824,6 +903,10 @@ export function compileKanso(
 
   const primAliases = new Map<string, string>();
   const viewAliases = new Set<string>();
+  const matchAliases = new Set<string>();
+  const listAliases = new Set<string>();
+  const vlistAliases = new Set<string>();
+  const dialogAliases = new Set<string>();
   let insertAfterImportsPos = 0;
 
   for (const stmt of (parsed.program as AstNode).body) {
@@ -837,6 +920,10 @@ export function compileKanso(
             if (importedName && localName) {
               if (importedName in PRIMITIVE_META) primAliases.set(localName, importedName);
               if (importedName === 'view') viewAliases.add(localName);
+              if (importedName === 'Match') matchAliases.add(localName);
+              if (importedName === 'List') listAliases.add(localName);
+              if (importedName === 'VirtualList') vlistAliases.add(localName);
+              if (importedName === 'Dialog') dialogAliases.add(localName);
             }
           }
         }
@@ -854,6 +941,7 @@ export function compileKanso(
   const helperImports = new Set<string>();
   const templates: string[] = [];
   const warnings: CompileWarning[] = [];
+  const seenWarnings = new Set<string>();
   const stats: CompileStats = { ...emptyStats };
   const reactiveParams = new Set<string>();
 
@@ -884,6 +972,91 @@ export function compileKanso(
   };
   collectViewParams(parsed.program as AstNode);
 
+  // Auto-wrap boolean Match(cond, { then/else }), List(items, ...), and VirtualList({ items }) sources!
+  const maybeAutoWrapControlFlow = (
+    n: AstNode,
+    writer: MagicString,
+    baseOffset: number,
+    recurse: (child: AstNode | AstNode[] | null | undefined) => void
+  ): boolean => {
+    if (n.type !== 'CallExpression' || n.callee?.type !== 'Identifier') return false;
+    const name = n.callee.name;
+    const args: AstNode[] = n.arguments ?? [];
+
+    if (matchAliases.has(name) && args.length >= 2) {
+      const srcArg = args[0];
+      const brArg = args[1];
+      const isBoolBranches =
+        brArg?.type === 'ObjectExpression' &&
+        (brArg.properties ?? []).some((p: AstNode) => {
+          const k = p.key?.name ?? p.key?.value;
+          return k === 'then' || k === 'else';
+        });
+      if (isBoolBranches && srcArg && !isFnExpr(srcArg) && !getStaticLiteral(srcArg).ok) {
+        writer.overwrite(
+          srcArg.start - baseOffset,
+          srcArg.end - baseOffset,
+          `() => (${code.slice(srcArg.start, srcArg.end)})`
+        );
+        recurse(args.slice(1));
+        return true;
+      }
+    }
+
+    if (listAliases.has(name) && args.length >= 3) {
+      const itemsArg = args[0];
+      if (itemsArg && !isFnExpr(itemsArg)) {
+        writer.overwrite(
+          itemsArg.start - baseOffset,
+          itemsArg.end - baseOffset,
+          `() => (${code.slice(itemsArg.start, itemsArg.end)})`
+        );
+        recurse(args.slice(1));
+        return true;
+      }
+    }
+
+    if (vlistAliases.has(name) && args[0]?.type === 'ObjectExpression') {
+      const props: AstNode[] = args[0].properties ?? [];
+      let wrapped = false;
+      for (const p of props) {
+        const k = p.key?.name ?? p.key?.value;
+        if (k === 'items' && p.value && !isFnExpr(p.value)) {
+          writer.overwrite(
+            p.value.start - baseOffset,
+            p.value.end - baseOffset,
+            `() => (${code.slice(p.value.start, p.value.end)})`
+          );
+          wrapped = true;
+        } else {
+          recurse(p.value);
+        }
+      }
+      if (wrapped) return true;
+    }
+
+    if (dialogAliases.has(name) && args[0]?.type === 'ObjectExpression') {
+      const props: AstNode[] = args[0].properties ?? [];
+      let wrapped = false;
+      for (const p of props) {
+        const k = p.key?.name ?? p.key?.value;
+        if (k === 'open' && p.value && !isFnExpr(p.value) && !getStaticLiteral(p.value).ok) {
+          writer.overwrite(
+            p.value.start - baseOffset,
+            p.value.end - baseOffset,
+            `() => (${code.slice(p.value.start, p.value.end)})`
+          );
+          wrapped = true;
+        } else {
+          recurse(p.value);
+        }
+      }
+      if (wrapped) return true;
+    }
+
+    return false;
+  };
+
   const rewriteNestedExpr = (exprNode: AstNode): string => {
     const subMs = new MagicString(code.slice(exprNode.start, exprNode.end));
     const offset = exprNode.start;
@@ -895,6 +1068,7 @@ export function compileKanso(
         return;
       }
       if (n.type === 'CallExpression') {
+        if (maybeAutoWrapControlFlow(n, subMs, offset, visitSub)) return;
         const res = lowerElement(n, [], subCtx);
         if (res) {
           subMs.overwrite(n.start - offset, n.end - offset, emitLoweredCall(res, subCtx));
@@ -922,6 +1096,7 @@ export function compileKanso(
       primAliases,
       reactiveParams,
       warnings,
+      seenWarnings,
       helperImports,
       templates,
       stats,
@@ -938,6 +1113,7 @@ export function compileKanso(
     primAliases,
     reactiveParams,
     warnings,
+    seenWarnings,
     helperImports,
     templates,
     stats,
@@ -951,6 +1127,7 @@ export function compileKanso(
       return;
     }
     if (n.type === 'CallExpression') {
+      if (maybeAutoWrapControlFlow(n, ms, 0, visitTop)) return;
       const res = lowerElement(n, [], ctx);
       if (res) {
         ms.overwrite(n.start, n.end, emitLoweredCall(res, ctx));

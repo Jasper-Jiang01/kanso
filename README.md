@@ -1,12 +1,12 @@
 **English** | [简体中文](./README.zh-CN.md)
 
-# Kanso (简素) v0.4
+# Kanso (简素) v0.5
 
 **Zero-JSX, Zero-HTML-Template, AI-Native & Compile-First Frontend Architecture.**
 
 Kanso is a differentiated frontend architecture that steps completely outside the 30-year markup-and-VDOM paradigm shared by React, Vue, and Angular:
 
-1. **Pure TypeScript Declarative Spatial Primitives** — Express structure, layout, forms, pseudo-states (`.hover()`, `.focus()`), responsive breakpoints (`.sm()`, `.md()`, `.lg()`), native overlays (`Dialog`, `Popover`, `Portal`), exit animations (`onExit`, `withViewTransition`), and 100k-row virtualized lists (`VirtualList`) as standard `.ts` chains. Zero JSX, zero HTML templates, 100% native TypeScript IDE support with no custom LSP.
+1. **Pure TypeScript Declarative Spatial Primitives** — Express structure, layout, forms, variadic containers (`Row({ gap: 8 }, child1, child2)`), auto-reactive AOT slots (`Text(m.count)` without manual `() =>`), direct list item reads (`item.title`), pseudo-states (`.hover()`, `.focus()`), responsive breakpoints (`.sm()`, `.md()`, `.lg()`), universal typed `.css({...})` atomic evaporation, native overlays (`Dialog`, `Popover`, `Portal`), exit animations (`onExit`, `withViewTransition`), and 100k-row virtualized lists (`VirtualList`) as standard `.ts` code. Zero JSX, zero HTML templates, 100% native TypeScript IDE support with no custom LSP.
 2. **Detached State-Graph Model (`model`) & Zero-Provider Lexical Scopes** — State, lazy memoized derivations (`.derived()`), `AbortSignal`-managed async resources (`.resource()`), and batched transitions (`.actions()`) live outside the UI tree. Share scoped models across subtrees via `createToken / provide / inject` on the `Owner` tree (zero `<Provider>` wrapper tags), unlocking **state-preserving HMR** and **atomic Time-Travel rollback (`@kanso/devtools`)**.
 3. **Oxc AOT Static Lowering & Non-Destructive In-Place SSR** — Rust-native `oxc-parser` evaporates static builder trees at build time into native `<template>` clones (`_tpl`) and deduplicated atomic CSS, binding only dynamic slots in $O(1)$. `@kanso/ssr` delivers zero-dependency streaming SSR, `AsyncLocalStorage`-isolated concurrent `renderSSRAsync`, and **in-place DOM hydration** (`Island` / `hydrateIslands`) that preserves element identity, focus, and first-interaction events.
 
@@ -55,6 +55,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md), [.agent/rules/kanso-architecture.md](.
 ```bash
 pnpm install
 pnpm dev        # Launch interactive workbench (includes #/arena VDOM vs Kanso Arena, 100k VirtualList & DevTools)
+pnpm --filter @kanso/taobao dev # Launch real-world Taobao PC Storefront showcase (100% pure TS, zero CSS files)
 pnpm test       # Run all unit, router, SSR, HMR, testing-harness & scaffolder suites
 pnpm typecheck  # Strict TypeScript typecheck across all workspace packages
 pnpm size       # Enforce production gzip/brotli runtime budgets

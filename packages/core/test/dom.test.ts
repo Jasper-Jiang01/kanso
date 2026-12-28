@@ -472,4 +472,73 @@ describe('DOM Runtime, Primitives, Match, List (LIS), and Web Components', () =>
     dispose();
     expect(portalHost.textContent).toBe('');
   });
+
+  it('supports variadic container children, universal .css({...}), and direct item.prop reads in List & VirtualList', () => {
+    const offsetTop = createSignal(42);
+    const alpha = createSignal(0.8);
+    const rows = createSignal([
+      { id: 'p1', title: '机械键盘', price: 299 },
+      { id: 'p2', title: '意式咖啡机', price: 899 },
+    ]);
+    let itemRenders = 0;
+    const root = document.createElement('div');
+
+    const dispose = mount(
+      () =>
+        Column(
+          { gap: 10 },
+          Row(
+            Text('直传子节点A'),
+            Badge('¥8999').css({
+              textDecoration: 'line-through',
+              position: 'fixed',
+              top: offsetTop,
+              opacity: alpha,
+              '--accent-hue': '24deg',
+            })
+          ),
+          List(
+            rows,
+            (it) => it.id,
+            (item) => {
+              itemRenders++;
+              // Direct `item.title` & `item.price` property reads without `item()` parens!
+              return Text(() => `${item.title}:¥${item.price}`);
+            }
+          )
+        ),
+      root
+    );
+
+    const badge = root.querySelector('span') as HTMLElement;
+    expect(badge.style.textDecoration).toBe('line-through');
+    expect(badge.style.position).toBe('fixed');
+    expect(badge.style.top).toBe('42px');
+    expect(badge.style.opacity).toBe('0.8');
+    expect(badge.style.getPropertyValue('--accent-hue')).toBe('24deg');
+
+    // Dynamic `.css()` update
+    offsetTop.set(64);
+    alpha.set(1);
+    flushSync();
+    expect(badge.style.top).toBe('64px');
+    expect(badge.style.opacity).toBe('1');
+
+    // Direct `item.price` read patches single row in O(1) without re-running `renderItem`
+    const itemsText = () =>
+      Array.from(root.querySelectorAll('p'))
+        .slice(1)
+        .map((p) => p.textContent);
+    expect(itemsText()).toEqual(['机械键盘:¥299', '意式咖啡机:¥899']);
+    expect(itemRenders).toBe(2);
+
+    rows.set([
+      { id: 'p1', title: '机械键盘', price: 259 },
+      { id: 'p2', title: '意式咖啡机', price: 899 },
+    ]);
+    flushSync();
+    expect(itemRenders).toBe(2);
+    expect(itemsText()).toEqual(['机械键盘:¥259', '意式咖啡机:¥899']);
+    dispose();
+  });
 });

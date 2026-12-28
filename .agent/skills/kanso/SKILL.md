@@ -10,11 +10,12 @@ Use this skill whenever writing or modifying frontend code built on **Kanso** (`
 ## Mandatory Checks Before Writing Code
 
 1. **File extension is `.ts` (never `.tsx` or `.jsx`)**: Kanso uses pure TypeScript spatial builder chains compiled at build time by `@kanso/compiler` (Oxc) into native `<template>` clones and atomic CSS.
-2. **Reactive Getter Discipline**:
-   - Wrong: `Text(m.count)` or `Input().value(m.text)` (evaluates once; triggers compiler warning).
-   - Correct: `Text(() => m.count)` and `Input().value(() => m.text)`.
-3. **List Item Accessors are Signals**:
-   - Inside `List(itemsFn, keyFn, (item, idx) => ...)` and `VirtualList({ ..., renderItem: (item, idx) => ... })`, both `item` and `idx` are Signal functions (`item().name`, `idx() + 1`), enabling $O(1)$ single-cell patching without re-diffing the list.
+2. **Ergonomic Auto-Reactive Slots & Variadic Containers**:
+   - In Vite AOT mode (`@kanso/compiler`), dynamic slots automatically wrap non-literal expressions into $O(1)$ Signal getters: `Text(m.count)`, ``Badge(`Total: ${m.qty}`)``, `.bg(m.active ? '#ff5000' : 'transparent')`, `.value(m.text)`, `.disabled(m.busy)`, `Match(m.count > 0, { then, else })`, `List(m.items, ...)`, `Dialog({ open: m.open, ... })`. (Explicit `() => ...` is only needed in uncompiled pure-runtime mode).
+   - Containers (`Column`, `Row`, `Stack`, `Grid`, `Box`, `Form`) accept variadic children directly (`Row({ gap: 8, align: 'center' }, Text('A'), Badge('B'))` or `Row(child1, child2)`) as well as `.children(...)`.
+   - For arbitrary CSS properties not covered by semantic modifiers (e.g. `position: 'fixed'`, `transform`, `textDecoration: 'line-through'`, `--custom-var`), use `.css({ ... })` instead of injecting manual `<style>` tags.
+3. **Unified `List` / `VirtualList` Item Property Reads**:
+   - Inside `List(items, keyFn, (item, idx) => ...)` and `VirtualList({ ..., renderItem: (item, idx) => ... })`, `item` is a `ReactiveItem<T>` callable Proxy — read `item.name` directly (matching `m.count`), while `item()` and `idx()` remain supported.
 4. **Detached `model()` Architecture**:
    - Keep business state, derived computations, async `.resource()` fetchers, and `.actions()` in `src/models/*.ts`.
    - Keep pure stateless `view(Model, (m) => ...)` projections in `src/views/*.ts` (this guarantees 100% state-preserving HMR).

@@ -52,16 +52,12 @@ defineTheme({
 });
 setTheme('light');
 
-// Minimal top-layer toast positioning injected once
-const toastStyle = document.createElement('style');
-toastStyle.textContent = `.kanso-toast-pill{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:9999}`;
-document.head.appendChild(toastStyle);
-
 const TaobaoApp = view(TaobaoMallModel, (m) => {
   const timer = setInterval(() => m.tickCountdown(), 1000);
   onCleanup(() => clearInterval(timer));
 
-  return Column({ gap: 0 }).children(
+  return Column(
+    { gap: 0 },
     TopUtilityBar(),
     MainSearchHeader(),
     HeroSection(),
@@ -72,9 +68,9 @@ const TaobaoApp = view(TaobaoMallModel, (m) => {
   );
 });
 
-// Avoid undefined helper on footer: render footer cleanly inside TaobaoApp!
 const FullPage = view(() =>
-  Column({ gap: 0 }).children(
+  Column(
+    { gap: 0 },
     TaobaoApp(),
     Box()
       .padY(28)
@@ -85,14 +81,15 @@ const FullPage = view(() =>
           .center()
           .children(
             Divider(),
-            Row({ gap: 10, align: 'center', wrap: true }).children(
+            Row(
+              { gap: 10, align: 'center', wrap: true },
               Badge('Kanso 架构实战验收案例 · 淘宝商城还原').bg('#fff1e6').color('#ff5000'),
               Badge(`提取 <template>: ${kansoStats.templatesExtracted}`).mono(),
               Badge(`蒸发静态节点: ${kansoStats.staticNodesEvaporated}`).mono(),
               Badge(`动态槽位: ${kansoStats.dynamicSlotsBound}`).mono(),
               Badge(`原子 CSS 规则: ${kansoStats.atomicRulesGenerated}`).mono()
             ),
-            Text('100% 标准 TypeScript 空间原语构建 · 无 JSX · 无 HTML 模板 · 右下角可开启 Kanso DevTools 时间旅行')
+            Text('100% 标准 TypeScript 空间原语构建 · 无 JSX · 无 HTML 模板 · 零手写 CSS 文件 · 右下角可开启 Kanso DevTools 时间旅行')
               .font(12)
               .tone('muted')
           )

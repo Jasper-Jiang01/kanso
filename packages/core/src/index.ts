@@ -1,5 +1,5 @@
 export * from './runtime.js';
-export { _hyd } from './dom.js';
+export { _hyd, _className } from './dom.js';
 export { model, type Resource, type ResourceStatus, type ModelBlueprint } from './model.js';
 export {
   createToken,

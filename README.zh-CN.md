@@ -1,12 +1,12 @@
 [English](./README.md) | **简体中文**
 
-# Kanso（简素）v0.4
+# Kanso（简素）v0.5
 
 **Zero-JSX, Zero-HTML-Template, AI-Native & Compile-First Frontend Architecture.**
 
 Kanso 是一套彻底跳出 React / Vue / Angular 三十年“标签模板 + 组件树囚禁状态 + 虚拟 DOM”同质化旧范式的前端架构，围绕三个核心设计展开：
 
-1. **纯 TypeScript 声明式空间原语**：用标准 `.ts` 链式原语（`Column`、`Row`、`Grid`、`Form`、`Text`、`Button`、`Input`、`Select`、`Checkbox`、`Dialog`、`Popover`、`Portal`、`VirtualList` 等）替代 JSX 与 HTML 模板，支持 `.hover()/.focus()` 伪类、`.sm()/.md()/.lg()` 响应式断点与原生退场过渡（`onExit` / `withViewTransition`），原生 TS IDE 100% 开箱即用。
+1. **纯 TypeScript 声明式空间原语**：用标准 `.ts` 空间原语（`Column`、`Row`、`Grid`、`Form`、`Text`、`Button`、`Input`、`Select`、`Checkbox`、`Dialog`、`Popover`、`Portal`、`VirtualList` 等）替代 JSX 与 HTML 模板；支持变长直传子节点（`Row({ gap: 8 }, child1, child2)`）、编译期自动响应式包裹（`Text(m.count)` 免手写 `() =>`）、列表项属性直读（`item.title`）、`.hover()/.focus()` 伪类、`.sm()/.md()/.lg()` 响应式断点、全属性强类型 `.css({...})` 逃生舱与原生退场过渡（`onExit` / `withViewTransition`），原生 TS IDE 100% 开箱即用。
 2. **脱离 UI 的独立状态图（`model`）与词法作用域共享**：状态、惰性派生（`.derived`）、内建异步竞态取消（`.resource` + `AbortSignal`）完全独立于组件树之外；通过 `createToken / provide / inject` 在 `Owner` 树共享局部依赖（零 `<Provider>` 标签套娃），天然支持**模型与局部作用域状态 100% 保留的 HMR** 与 **`@kanso/devtools` 时间旅行回滚**。
 3. **构建期静态蒸发 + 并发安全原地无损水合 SSR**：基于 Rust 原生 `oxc-parser` 将静态布局树蒸发为原生 `<template>` 克隆指令与去重原子 CSS；配合 `@kanso/ssr` 实现零外部依赖流式渲染、`AsyncLocalStorage` 并发请求隔离的 `renderSSRAsync`，以及 `Island` **原地无损 DOM 接管水合（保留节点引用、焦点与首次点击事件）**。
 
@@ -55,6 +55,7 @@ Kanso 是一套彻底跳出 React / Vue / Angular 三十年“标签模板 + 组
 ```bash
 pnpm install
 pnpm dev        # 启动交互工作台（含 #/arena VDOM vs Kanso 同屏竞技场、10 万行虚拟列表 & DevTools）
+pnpm --filter @kanso/taobao dev # 启动淘宝 PC 商城完整实战还原案例（零 JSX / 零 CSS 文件）
 pnpm test       # 运行全部单元/路由/SSR/HMR/Testing/脚手架测试套件
 pnpm typecheck  # 严格 TypeScript 类型检查
 pnpm size       # 测量并校验运行时体积红线

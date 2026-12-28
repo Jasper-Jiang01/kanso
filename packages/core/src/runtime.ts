@@ -26,7 +26,6 @@ export {
   _text,
   _attr,
   _class,
-  _className,
   _style,
   _on,
   _input,
@@ -38,4 +37,5 @@ export {
   RENDER_SYMBOL,
   type Renderable,
   type RenderableObject,
+  type ReactiveItem,
 } from './dom.js';
