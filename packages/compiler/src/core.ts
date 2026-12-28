@@ -1,3 +1,4 @@
+import { analyzeBindings, isFnExpr, unwrapTsExpr, type AstNode } from './bindings.js';
 import MagicString, { type SourceMap } from 'magic-string';
 import { AtomicCssSheet, type ResponsiveSpec, type StateStyleSpec } from './css.js';
 
@@ -28,13 +29,6 @@ export interface CompileResult {
   warnings: CompileWarning[];
   topLevelModels: string[];
   transformed: boolean;
-}
-
-interface AstNode {
-  type: string;
-  start: number;
-  end: number;
-  [key: string]: any;
 }
 
 export type StaticConstValue =
@@ -161,28 +155,13 @@ function findDirectParamMemberRead(
 }
 
 let activeConstMap: Map<string, StaticConstValue> | null = null;
-let activeShadowed: Set<string> | null = null;
-
-function unwrapTsExpr(node: AstNode | null | undefined): AstNode | null | undefined {
-  let cur = node;
-  while (
-    cur &&
-    (cur.type === 'TSAsExpression' ||
-      cur.type === 'TSSatisfiesExpression' ||
-      cur.type === 'TSNonNullExpression' ||
-      cur.type === 'TSTypeAssertion' ||
-      cur.type === 'ParenthesizedExpression')
-  ) {
-    cur = cur.expression;
-  }
-  return cur;
-}
+let activeShadowed: WeakSet<AstNode> | null = null;
 
 function lookupConstValue(node: AstNode | null | undefined): StaticConstValue | undefined {
   const n = unwrapTsExpr(node);
   if (!n || !activeConstMap) return undefined;
   if (n.type === 'Identifier') {
-    if (activeShadowed?.has(n.name)) return undefined;
+    if (activeShadowed?.has(n)) return undefined;
     return activeConstMap.get(n.name);
   }
   if (n.type === 'MemberExpression') {
@@ -302,76 +281,6 @@ function extractStaticConstNode(rawNode: AstNode | null | undefined): StaticCons
   return undefined;
 }
 
-function collectPatternBindings(pat: AstNode | null | undefined, out: Set<string>): void {
-  if (!pat || typeof pat !== 'object') return;
-  if (pat.type === 'Identifier' && pat.name) {
-    out.add(pat.name);
-    return;
-  }
-  if (pat.type === 'AssignmentPattern') {
-    collectPatternBindings(pat.left, out);
-  } else if (pat.type === 'RestElement') {
-    collectPatternBindings(pat.argument, out);
-  } else if (pat.type === 'ArrayPattern') {
-    for (const el of pat.elements ?? []) collectPatternBindings(el, out);
-  } else if (pat.type === 'ObjectPattern') {
-    for (const p of pat.properties ?? []) {
-      collectPatternBindings(p.type === 'RestElement' ? p.argument : p.value, out);
-    }
-  }
-}
-
-function collectMutatedAndShadowed(
-  program: AstNode
-): { mutated: Set<string>; shadowed: Set<string> } {
-  const mutated = new Set<string>();
-  const shadowed = new Set<string>();
-
-  const markMutatedRoot = (target: AstNode | null | undefined) => {
-    let cur = unwrapTsExpr(target);
-    while (cur?.type === 'MemberExpression') cur = unwrapTsExpr(cur.object);
-    if (cur?.type === 'Identifier' && cur.name) mutated.add(cur.name);
-  };
-
-  const walk = (n: AstNode | AstNode[] | null | undefined, depth: number) => {
-    if (!n || typeof n !== 'object') return;
-    if (Array.isArray(n)) {
-      for (const item of n) walk(item, depth);
-      return;
-    }
-    if (n.type === 'AssignmentExpression') markMutatedRoot(n.left);
-    if (n.type === 'UpdateExpression') markMutatedRoot(n.argument);
-
-    if (
-      n.type === 'FunctionDeclaration' ||
-      n.type === 'FunctionExpression' ||
-      n.type === 'ArrowFunctionExpression'
-    ) {
-      if (depth > 0 && n.id?.type === 'Identifier') shadowed.add(n.id.name);
-      for (const p of n.params ?? []) collectPatternBindings(p, shadowed);
-      walk(n.body, depth + 1);
-      return;
-    }
-    if (n.type === 'CatchClause') {
-      collectPatternBindings(n.param, shadowed);
-      walk(n.body, depth + 1);
-      return;
-    }
-    if (n.type === 'VariableDeclaration' && depth > 0) {
-      for (const d of n.declarations ?? []) collectPatternBindings(d.id, shadowed);
-    }
-
-    for (const k of Object.keys(n)) {
-      if (k === 'start' || k === 'end' || k === 'type') continue;
-      const val = n[k];
-      if (val && typeof val === 'object') walk(val, depth);
-    }
-  };
-
-  walk(program.body ?? [], 0);
-  return { mutated, shadowed };
-}
-
 export function extractModuleConstantsCore(
   code: string,
   id: string,
@@ -380,7 +289,7 @@ export function extractModuleConstantsCore(
   const parsed = parseFn(id, code);
   if (parsed.errors.length > 0) return {};
   const program = parsed.program as AstNode;
-  const { mutated } = collectMutatedAndShadowed(program);
+  const { mutated } = analyzeBindings(program);
   const localMap = new Map<string, StaticConstValue>();
   const exported: Record<string, StaticConstValue> = {};
 
@@ -419,12 +328,6 @@ export function extractModuleConstantsCore(
   return exported;
 }
 
-function isFnExpr(node: AstNode | null | undefined): boolean {
-  return Boolean(
-    node && (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression')
-  );
-}
-
 interface ChainStep {
   name: string;
   args: AstNode[];
@@ -436,7 +339,7 @@ interface UnwrappedChain {
   steps: ChainStep[];
 }
 
-function unwrapChain(node: AstNode, primAliases: Map<string, string>): UnwrappedChain | null {
+function unwrapChain(node: AstNode, primAliases: Map<string, string>, shadowed: WeakSet<AstNode>): UnwrappedChain | null {
   if (node.type !== 'CallExpression') return null;
   const steps: ChainStep[] = [];
   let curr: AstNode = node;
@@ -444,6 +347,7 @@ function unwrapChain(node: AstNode, primAliases: Map<string, string>): Unwrapped
   while (curr.type === 'CallExpression') {
     const callee = curr.callee;
     if (callee.type === 'Identifier') {
+      if (shadowed.has(callee)) return null;
       const canonical = primAliases.get(callee.name);
       if (!canonical) return null;
       steps.reverse();
@@ -468,6 +372,7 @@ function unwrapChain(node: AstNode, primAliases: Map<string, string>): Unwrapped
 }
 
 interface Binding {
+  mount?: boolean;
   path: number[];
   code: (targetVar: string) => string;
 }
@@ -481,6 +386,8 @@ export interface CompileOptions {
 }
 
 interface LowerCtx {
+  fresh: (base: string) => string;
+  shadowed: WeakSet<AstNode>;
   source: string;
   fileLabel: string;
   devSourceLoc: boolean;
@@ -524,7 +431,7 @@ function lowerElement(
   path: number[],
   ctx: LowerCtx
 ): ElementBuildResult | null {
-  const chain = unwrapChain(node, ctx.primAliases);
+  const chain = unwrapChain(node, ctx.primAliases, ctx.shadowed);
   if (!chain) return null;
 
   const meta = PRIMITIVE_META[chain.primitiveName];
@@ -549,6 +456,10 @@ function lowerElement(
   }
 
   const bindings: Binding[] = [];
+  const valueVar = ctx.fresh('_v');
+  const eventVar = ctx.fresh('_e');
+  const targetVar = ctx.fresh('_el');
+  const keyVar = ctx.fresh('_k');
   const childNodesHtml: string[] = [];
   let childIndex = 0;
   let dynamicVariantGetter: string | null = null;
@@ -570,7 +481,7 @@ function lowerElement(
         : `() => (${ctx.source.slice(arg.start, arg.end)})`;
       bindings.push({
         path: textPath,
-        code: (t) => `_text(${t}, ${exprSrc});`,
+        code: (t) => `${ctx.fresh('_text')}(${t}, ${exprSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -589,10 +500,13 @@ function lowerElement(
       childNodesHtml.push(loweredChild.html);
       bindings.push(...loweredChild.bindings);
       childIndex++;
-    } else if (
+      return;
+    }
+    if (
       child.type === 'CallExpression' &&
       child.callee?.type === 'Identifier' &&
       (child.arguments?.length ?? 0) === 0 &&
+      !ctx.shadowed.has(child.callee) &&
       ctx.inlineableViews.has(child.callee.name) &&
       !ctx.inliningStack.has(child.callee.name)
     ) {
@@ -607,28 +521,21 @@ function lowerElement(
         childIndex++;
         return;
       }
-      childNodesHtml.push('<!---->');
-      const anchorPath = [...path, childIndex];
-      childIndex++;
-      ctx.helperImports.add('_mount');
-      bindings.push({
-        path: anchorPath,
-        code: (t) => `_mount(${t}, ${ctx.rewriteNestedExpr(child)});`,
-      });
-      ctx.stats.dynamicSlotsBound++;
-    } else {
-      childNodesHtml.push('<!---->');
-      const anchorPath = [...path, childIndex];
-      childIndex++;
-      ctx.helperImports.add('_mount');
-      const targetExpr = child.type === 'SpreadElement' && child.argument ? child.argument : child;
-      const exprSrc = ctx.rewriteNestedExpr(targetExpr);
-      bindings.push({
-        path: anchorPath,
-        code: (t) => `_mount(${t}, ${exprSrc});`,
-      });
-      ctx.stats.dynamicSlotsBound++;
     }
+    // Hydration paths count the two delimiters, never the variable-size
+    // server content between them. Defer evaluation until the slot is open.
+    childNodesHtml.push('<!--k--><!--/k-->');
+    const anchorPath = [...path, childIndex + 1];
+    childIndex += 2;
+    ctx.helperImports.add('_mount');
+    const targetExpr = child.type === 'SpreadElement' && child.argument ? child.argument : child;
+    const exprSrc = ctx.rewriteNestedExpr(targetExpr);
+    bindings.push({
+      path: anchorPath,
+      mount: true,
+      code: (t) => `${ctx.fresh('_mount')}(${t}, () => (${exprSrc}), true);`,
+    });
+    ctx.stats.dynamicSlotsBound++;
   };
 
   // Handle root args
@@ -646,7 +553,7 @@ function lowerElement(
         : `() => (${ctx.source.slice(valArg.start, valArg.end)})`;
       bindings.push({
         path,
-        code: (t) => `_attr(${t}, "value", ${exprSrc});`,
+        code: (t) => `${ctx.fresh('_attr')}(${t}, "value", ${exprSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -748,7 +655,7 @@ function lowerElement(
             : `() => (${ctx.source.slice(srcNode.start, srcNode.end)})`;
           bindings.push({
             path: sourcePath,
-            code: (t) => `_attr(${t}, "srcset", ${exprSrc});`,
+            code: (t) => `${ctx.fresh('_attr')}(${t}, "srcset", ${exprSrc});`,
           });
           ctx.stats.dynamicSlotsBound++;
         }
@@ -770,7 +677,7 @@ function lowerElement(
         : `() => (${ctx.source.slice(srcArg.start, srcArg.end)})`;
       bindings.push({
         path: imgPath,
-        code: (t) => `_attr(${t}, "src", ${exprSrc});`,
+        code: (t) => `${ctx.fresh('_attr')}(${t}, "src", ${exprSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -787,7 +694,7 @@ function lowerElement(
         : `() => (${ctx.source.slice(arg.start, arg.end)})`;
       bindings.push({
         path,
-        code: (t) => `createEffect(() => { ${t}.innerHTML = String((${exprSrc})()); });`,
+        code: (t) => `${ctx.fresh('createEffect')}(() => { ${t}.innerHTML = String((${exprSrc})()); });`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -805,7 +712,7 @@ function lowerElement(
         : `() => (${ctx.source.slice(arg.start, arg.end)})`;
       bindings.push({
         path,
-        code: (t) => `_attr(${t}, "src", ${exprSrc});`,
+        code: (t) => `${ctx.fresh('_attr')}(${t}, "src", ${exprSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
     }
@@ -896,11 +803,11 @@ function lowerElement(
             : `(${ctx.source.slice(p.value.start, p.value.end)})`;
           const needsPx = !rawKey.startsWith('--') && !UNITLESS_CSS_PROPS.has(rawKey);
           const getterSrc = needsPx
-            ? `() => { const _v = ${rawExpr}; return typeof _v === "number" && _v !== 0 ? _v + "px" : String(_v); }`
+            ? `() => { const ${valueVar} = ${rawExpr}; return typeof ${valueVar} === "number" && ${valueVar} !== 0 ? ${valueVar} + "px" : String(${valueVar}); }`
             : `() => String(${rawExpr})`;
           bindings.push({
             path,
-            code: (t) => `_style(${t}, ${JSON.stringify(rawKey)}, ${getterSrc});`,
+            code: (t) => `${ctx.fresh('_style')}(${t}, ${JSON.stringify(rawKey)}, ${getterSrc});`,
           });
           ctx.stats.dynamicSlotsBound++;
         }
@@ -914,7 +821,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "click", ${fnSrc});`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "click", ${fnSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -924,7 +831,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_input(${t}, ${fnSrc});`,
+        code: (t) => `${ctx.fresh('_input')}(${t}, ${fnSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -935,7 +842,7 @@ function lowerElement(
       bindings.push({
         path,
         code: (t) =>
-          `_on(${t}, "change", (_e) => { const _el = _e.target; (${fnSrc})(_el.value, Boolean(_el.checked), _e); });`,
+          `${ctx.fresh('_on')}(${t}, "change", (${eventVar}) => { const ${targetVar} = ${eventVar}.target; (${fnSrc})(${targetVar}.value, Boolean(${targetVar}.checked), ${eventVar}); });`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -946,7 +853,7 @@ function lowerElement(
       bindings.push({
         path,
         code: (t) =>
-          `_on(${t}, "submit", (_e) => { _e.preventDefault(); (${fnSrc})(new FormData(_e.currentTarget), _e); });`,
+          `${ctx.fresh('_on')}(${t}, "submit", (${eventVar}) => { ${eventVar}.preventDefault(); (${fnSrc})(new FormData(${eventVar}.currentTarget), ${eventVar}); });`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -956,7 +863,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "keydown", ${fnSrc});`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "keydown", ${fnSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -966,7 +873,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "dblclick", ${fnSrc});`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "dblclick", ${fnSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -998,7 +905,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "${evMap[step.name]}", ${fnSrc});`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "${evMap[step.name]}", ${fnSrc});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -1009,7 +916,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "dragover", (_e) => { _e.preventDefault(); (${fnSrc})(_e); });`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "dragover", (${eventVar}) => { ${eventVar}.preventDefault(); (${fnSrc})(${eventVar}); });`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -1020,7 +927,7 @@ function lowerElement(
       const fnSrc = ctx.source.slice(a0.start, a0.end);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, "drop", (_e) => { _e.preventDefault(); (${fnSrc})(_e); });`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, "drop", (${eventVar}) => { ${eventVar}.preventDefault(); (${fnSrc})(${eventVar}); });`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -1064,7 +971,7 @@ function lowerElement(
         const raw = isFnExpr(a0) ? `(${ctx.source.slice(a0.start, a0.end)})()` : `(${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_attr(${t}, "draggable", () => (${raw} ? "true" : "false"));`,
+          code: (t) => `${ctx.fresh('_attr')}(${t}, "draggable", () => (${raw} ? "true" : "false"));`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1084,7 +991,7 @@ function lowerElement(
             : `() => (${ctx.source.slice(a0.start, a0.end)})`;
           bindings.push({
             path,
-            code: (t) => `_style(${t}, "border", ${exprSrc});`,
+            code: (t) => `${ctx.fresh('_style')}(${t}, "border", ${exprSrc});`,
           });
           ctx.stats.dynamicSlotsBound++;
         }
@@ -1102,7 +1009,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_style(${t}, "boxShadow", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_style')}(${t}, "boxShadow", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1122,7 +1029,7 @@ function lowerElement(
         bindings.push({
           path,
           code: (t) =>
-            `_style(${t}, "color", () => { const _v = (${exprSrc})(); return _v === "default" ? "var(--k-text)" : "var(--k-" + _v + ")"; });`,
+            `${ctx.fresh('_style')}(${t}, "color", () => { const ${valueVar} = (${exprSrc})(); return ${valueVar} === "default" ? "var(--k-text)" : "var(--k-" + ${valueVar} + ")"; });`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1161,7 +1068,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_style(${t}, "${prop}", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_style')}(${t}, "${prop}", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1178,7 +1085,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_style(${t}, "opacity", () => String((${exprSrc})()));`,
+          code: (t) => `${ctx.fresh('_style')}(${t}, "opacity", () => String((${exprSrc})()));`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1220,7 +1127,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path: targetPath,
-          code: (t) => `_attr(${t}, "${step.name}", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_attr')}(${t}, "${step.name}", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1240,7 +1147,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a1.start, a1.end)})`;
         bindings.push({
           path,
-          code: (t) => `_attr(${t}, "${attrName}", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_attr')}(${t}, "${attrName}", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1261,7 +1168,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_attr(${t}, "role", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_attr')}(${t}, "role", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1282,7 +1189,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a1.start, a1.end)})`;
         bindings.push({
           path,
-          code: (t) => `_attr(${t}, ${JSON.stringify(attrName)}, ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_attr')}(${t}, ${JSON.stringify(attrName)}, ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1295,7 +1202,7 @@ function lowerElement(
       const fnCode = ctx.rewriteNestedExpr(a1);
       bindings.push({
         path,
-        code: (t) => `_on(${t}, ${JSON.stringify(String(evLit.value))}, ${fnCode});`,
+        code: (t) => `${ctx.fresh('_on')}(${t}, ${JSON.stringify(String(evLit.value))}, ${fnCode});`,
       });
       ctx.stats.dynamicSlotsBound++;
       continue;
@@ -1353,7 +1260,7 @@ function lowerElement(
           : `() => (${ctx.source.slice(a0.start, a0.end)})`;
         bindings.push({
           path,
-          code: (t) => `_style(${t}, "animation", ${exprSrc});`,
+          code: (t) => `${ctx.fresh('_style')}(${t}, "animation", ${exprSrc});`,
         });
         ctx.stats.dynamicSlotsBound++;
       }
@@ -1368,12 +1275,12 @@ function lowerElement(
           : `() => (${ctx.source.slice(a1.start, a1.end)})`;
         bindings.push({
           path,
-          code: (t) => `_use(${t}, ${dirSrc}, ${optGetter});`,
+          code: (t) => `${ctx.fresh('_use')}(${t}, ${dirSrc}, ${optGetter});`,
         });
       } else {
         bindings.push({
           path,
-          code: (t) => `_use(${t}, ${dirSrc});`,
+          code: (t) => `${ctx.fresh('_use')}(${t}, ${dirSrc});`,
         });
       }
       ctx.stats.dynamicSlotsBound++;
@@ -1437,7 +1344,7 @@ function lowerElement(
         const rawExpr = isFnExpr(a0)
           ? `(${ctx.source.slice(a0.start, a0.end)})()`
           : `(${ctx.source.slice(a0.start, a0.end)})`;
-        const sizeGetter = `() => { const _v = ${rawExpr}; return typeof _v === "number" ? _v + "px" : String(_v); }`;
+        const sizeGetter = `() => { const ${valueVar} = ${rawExpr}; return typeof ${valueVar} === "number" ? ${valueVar} + "px" : String(${valueVar}); }`;
         const propMap: Record<string, string[]> = {
           gap: ['gap'],
           pad: ['padding'],
@@ -1454,7 +1361,7 @@ function lowerElement(
         for (const cssProp of propMap[step.name]) {
           bindings.push({
             path,
-            code: (t) => `_style(${t}, "${cssProp}", ${sizeGetter});`,
+            code: (t) => `${ctx.fresh('_style')}(${t}, "${cssProp}", ${sizeGetter});`,
           });
           ctx.stats.dynamicSlotsBound++;
         }
@@ -1702,7 +1609,7 @@ function lowerElement(
     ctx.helperImports.add('_on');
     bindings.push({
       path,
-      code: (t) => `_on(${t}, "dragover", (_e) => _e.preventDefault());`,
+      code: (t) => `${ctx.fresh('_on')}(${t}, "dragover", (${eventVar}) => ${eventVar}.preventDefault());`,
     });
     ctx.stats.dynamicSlotsBound++;
   }
@@ -1712,7 +1619,7 @@ function lowerElement(
     bindings.push({
       path,
       code: (t) =>
-        `for (const _k of ["primary","secondary","ghost","danger"]) _class(${t}, "_v_" + _k, () => (${vg})() === _k);`,
+        `for (const ${keyVar} of ["primary","secondary","ghost","danger"]) ${ctx.fresh('_class')}(${t}, "_v_" + ${keyVar}, () => (${vg})() === ${keyVar});`,
     });
   }
 
@@ -1743,7 +1650,7 @@ function lowerElement(
 }
 
 function emitLoweredCall(res: ElementBuildResult, ctx: LowerCtx): string {
-  const tplId = `_t${ctx.templates.length}`;
+  const tplId = ctx.fresh(`_t${ctx.templates.length}`);
   ctx.templates.push(res.html);
   ctx.helperImports.add('_tpl');
   ctx.stats.templatesExtracted++;
@@ -1757,14 +1664,15 @@ function emitLoweredCall(res: ElementBuildResult, ctx: LowerCtx): string {
 
   // Pre-resolve and deduplicate all _walk() node pointers BEFORE any _mount() mutates childNodes!
   const pathVars = new Map<string, string>();
-  const decls: string[] = [`_r = ${tplId}()`];
+  const root = ctx.fresh('_r');
+  const decls: string[] = [`${root} = ${tplId}()`];
   for (const b of res.bindings) {
     if (b.path.length > 0) {
       const key = b.path.join(',');
       if (!pathVars.has(key)) {
-        const vName = `_n${pathVars.size}`;
+        const vName = ctx.fresh(`_n${pathVars.size}`);
         pathVars.set(key, vName);
-        decls.push(`${vName} = _walk(_r, [${key}])`);
+        decls.push(`${vName} = ${ctx.fresh('_walk')}(${root}, [${key}])`);
       }
     }
   }
@@ -1775,13 +1683,13 @@ function emitLoweredCall(res: ElementBuildResult, ctx: LowerCtx): string {
   const mountLines: string[] = [];
   const otherLines: string[] = [];
   for (const b of res.bindings) {
-    const target = b.path.length === 0 ? '_r' : pathVars.get(b.path.join(','))!;
+    const target = b.path.length === 0 ? root : pathVars.get(b.path.join(','))!;
     const stmt = b.code(target);
-    if (stmt.startsWith('_mount(')) mountLines.push(stmt);
+    if (b.mount) mountLines.push(stmt);
     else otherLines.push(stmt);
   }
   lines.push(...mountLines, ...otherLines);
-  lines.push('return _r;');
+  lines.push(`return ${root};`);
   return `(() => { ${lines.join(' ')} })()`;
 }
 
@@ -1881,7 +1789,7 @@ export function compileKansoCore(
     }
   }
 
-  if (primAliases.size === 0 && whenAliases.size === 0 && forAliases.size === 0 && keyframesAliases.size === 0) {
+  if (![primAliases, whenAliases, forAliases, keyframesAliases, listAliases, vlistAliases, matchAliases, dialogAliases].some(a => a.size)) {
     return { code, map: null, css: '', rules: [], stats: emptyStats, warnings: [], topLevelModels, transformed: false };
   }
 
@@ -1901,7 +1809,7 @@ export function compileKansoCore(
 
   // Build intra-module + cross-module immutable constant map for AOT constant folding!
   const programNode = parsed.program as AstNode;
-  const { mutated, shadowed } = collectMutatedAndShadowed(programNode);
+  const { mutated, shadowed, name: fresh } = analyzeBindings(programNode);
   const constMap = new Map<string, StaticConstValue>();
 
   if (options?.resolveImportedConsts) {
@@ -2013,7 +1921,7 @@ export function compileKansoCore(
     } else if (fnNode.body) {
       retExpr = fnNode.body;
     }
-    return retExpr && unwrapChain(retExpr, primAliases) ? retExpr : null;
+    return retExpr && unwrapChain(retExpr, primAliases, shadowed) ? retExpr : null;
   };
 
   for (const stmt of (parsed.program as AstNode).body) {
@@ -2041,6 +1949,7 @@ export function compileKansoCore(
     if (
       n.type === 'CallExpression' &&
       n.callee?.type === 'Identifier' &&
+      !shadowed.has(n.callee) &&
       viewAliases.has(n.callee.name) &&
       n.arguments?.length === 2 &&
       isFnExpr(n.arguments[1])
@@ -2058,6 +1967,15 @@ export function compileKansoCore(
   };
   collectViewParams(parsed.program as AstNode);
 
+  // An identifier or member can hold either a value or an accessor.
+  // Read it once inside the reactive scope, then unwrap at most one level.
+  let needsReader = false;
+  const asGetter = (arg: AstNode, src = code.slice(arg.start, arg.end)) => {
+    if (isFnExpr(arg)) return src;
+    needsReader = true;
+    return `${fresh('_read')}(() => (${src}))`;
+  };
+
   // Auto-wrap boolean Match(cond, { then/else }), List(items, ...), and VirtualList({ items }) sources!
   const maybeAutoWrapControlFlow = (
     n: AstNode,
@@ -2066,6 +1984,7 @@ export function compileKansoCore(
     recurse: (child: AstNode | AstNode[] | null | undefined) => void
   ): boolean => {
     if (n.type !== 'CallExpression' || n.callee?.type !== 'Identifier') return false;
+    if (shadowed.has(n.callee)) return false;
     const name = n.callee.name;
     const args: AstNode[] = n.arguments ?? [];
 
@@ -2082,7 +2001,7 @@ export function compileKansoCore(
         writer.overwrite(
           srcArg.start - baseOffset,
           srcArg.end - baseOffset,
-          `() => (${code.slice(srcArg.start, srcArg.end)})`
+          asGetter(srcArg)
         );
         recurse(args.slice(1));
         return true;
@@ -2095,7 +2014,7 @@ export function compileKansoCore(
         writer.overwrite(
           itemsArg.start - baseOffset,
           itemsArg.end - baseOffset,
-          `() => (${code.slice(itemsArg.start, itemsArg.end)})`
+          asGetter(itemsArg)
         );
         recurse(args.slice(1));
         return true;
@@ -2111,7 +2030,7 @@ export function compileKansoCore(
           writer.overwrite(
             p.value.start - baseOffset,
             p.value.end - baseOffset,
-            `() => (${code.slice(p.value.start, p.value.end)})`
+            (p.shorthand ? k + ': ' : '') + asGetter(p.value)
           );
           wrapped = true;
         } else {
@@ -2130,7 +2049,7 @@ export function compileKansoCore(
           writer.overwrite(
             p.value.start - baseOffset,
             p.value.end - baseOffset,
-            `() => (${code.slice(p.value.start, p.value.end)})`
+            (p.shorthand ? k + ': ' : '') + asGetter(p.value)
           );
           wrapped = true;
         } else {
@@ -2146,20 +2065,17 @@ export function compileKansoCore(
       const condArg = args[0];
       const thenArg = args[1];
       const elseArg = args[2];
-      const condRaw = code.slice(condArg.start, condArg.end);
-      const condGetter = isFnExpr(condArg)
-        ? `() => Boolean((${condRaw})())`
-        : `() => Boolean(${condRaw})`;
+      const condGetter = asGetter(condArg);
       const loweredThen = rewriteNestedExpr(thenArg);
-      const thenFn = isFnExpr(thenArg) ? loweredThen : `() => (${loweredThen})`;
+      const thenFn = asGetter(thenArg, loweredThen);
       let branchesSrc = `{ then: ${thenFn}`;
       if (elseArg) {
         const loweredElse = rewriteNestedExpr(elseArg);
-        const elseFn = isFnExpr(elseArg) ? loweredElse : `() => (${loweredElse})`;
+        const elseFn = asGetter(elseArg, loweredElse);
         branchesSrc += `, else: ${elseFn}`;
       }
       branchesSrc += ' }';
-      writer.overwrite(n.start - baseOffset, n.end - baseOffset, `_Match(${condGetter}, ${branchesSrc})`);
+      writer.overwrite(n.start - baseOffset, n.end - baseOffset, `${fresh('_Match')}(${condGetter}, ${branchesSrc})`);
       return true;
     }
 
@@ -2167,9 +2083,7 @@ export function compileKansoCore(
     if (forAliases.has(name) && args.length >= 2) {
       helperImports.add('List as _List');
       const itemsArg = args[0];
-      const itemsSrc = isFnExpr(itemsArg)
-        ? code.slice(itemsArg.start, itemsArg.end)
-        : `() => (${code.slice(itemsArg.start, itemsArg.end)})`;
+      const itemsSrc = asGetter(itemsArg);
       let keyFnSrc: string;
       let renderSrc: string;
       if (args.length >= 3) {
@@ -2186,7 +2100,7 @@ export function compileKansoCore(
       writer.overwrite(
         n.start - baseOffset,
         n.end - baseOffset,
-        `_List(${itemsSrc}, ${keyFnSrc}, ${renderSrc})`
+        `${fresh('_List')}(${itemsSrc}, ${keyFnSrc}, ${renderSrc})`
       );
       return true;
     }
@@ -2257,7 +2171,7 @@ export function compileKansoCore(
         }
         // If `n` is a ViewBuilder chain that bailed out to runtime fallback,
         // NEVER lower a partial prefix of `n.callee` (which would return a DOM Node and break outer chained calls)!
-        const bailedChain = unwrapChain(n, primAliases);
+        const bailedChain = unwrapChain(n, primAliases, shadowed);
         if (bailedChain) {
           visitSub(bailedChain.rootArgs);
           for (const st of bailedChain.steps) visitSub(st.args);
@@ -2272,6 +2186,7 @@ export function compileKansoCore(
     };
 
     const subCtx: LowerCtx = {
+      fresh, shadowed,
       source: code,
       fileLabel,
       devSourceLoc,
@@ -2294,6 +2209,7 @@ export function compileKansoCore(
   };
 
   const ctx: LowerCtx = {
+    fresh, shadowed,
     source: code,
     fileLabel,
     devSourceLoc,
@@ -2324,7 +2240,7 @@ export function compileKansoCore(
         ms.overwrite(n.start, n.end, emitLoweredCall(res, ctx));
         return;
       }
-      const bailedChain = unwrapChain(n, primAliases);
+      const bailedChain = unwrapChain(n, primAliases, shadowed);
       if (bailedChain) {
         visitTop(bailedChain.rootArgs);
         for (const st of bailedChain.steps) visitTop(st.args);
@@ -2348,6 +2264,7 @@ export function compileKansoCore(
   }
 
   if (
+    !needsReader &&
     templates.length === 0 &&
     helperImports.size === 0 &&
     coreHelperImports.size === 0 &&
@@ -2358,21 +2275,29 @@ export function compileKansoCore(
 
   stats.atomicRulesGenerated = localSheet.sizeCount - prevRuleCount;
 
+  const importSpec = (spec: string) => {
+    const [symbol, local = symbol] = spec.split(' as ');
+    const alias = fresh(local);
+    return alias === symbol ? symbol : `${symbol} as ${alias}`;
+  };
   const runtimeImportLine =
     helperImports.size > 0
-      ? `\nimport { ${Array.from(helperImports).sort().join(', ')} } from "@kanso/core/runtime";`
+      ? `\nimport { ${Array.from(helperImports).sort().map(importSpec).join(', ')} } from "@kanso/core/runtime";`
       : '';
   const coreImportLine =
     coreHelperImports.size > 0
-      ? `\nimport { ${Array.from(coreHelperImports).sort().join(', ')} } from "@kanso/core";`
+      ? `\nimport { ${Array.from(coreHelperImports).sort().map(importSpec).join(', ')} } from "@kanso/core";`
       : '';
+  const reader = needsReader
+    ? `\nconst ${fresh('_read')} = get => () => { const v = get(); return typeof v === "function" ? v() : v; };`
+    : '';
   const tplDecls = templates
-    .map((html, i) => `const _t${i} = _tpl(${JSON.stringify(html)});`)
+    .map((html, i) => `const ${fresh('_t' + i)} = ${fresh('_tpl')}(${JSON.stringify(html)});`)
     .join('\n');
 
   ms.appendLeft(
     insertAfterImportsPos,
-    `${runtimeImportLine}${coreImportLine}${tplDecls ? `\n${tplDecls}` : ''}\n`
+    `${runtimeImportLine}${coreImportLine}${reader}${tplDecls ? `\n${tplDecls}` : ''}\n`
   );
 
   const map = ms.generateMap({

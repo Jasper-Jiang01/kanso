@@ -38,7 +38,6 @@ interface EffectNode extends Subscriber {
   f: () => void;
   o: Owner | null;
   c: Cleanup[];
-  q: boolean;
   z: boolean;
 }
 
@@ -126,7 +125,6 @@ function runCleanups(list: Cleanup[] | null): void {
 function disposeEffect(e: EffectNode): void {
   if (e.z) return;
   e.z = true;
-  e.q = false;
   trimDeps(e);
   runCleanups(e.c);
   e.o?.ef?.delete(e);
@@ -165,22 +163,21 @@ function track(src: Source): void {
 }
 
 function markSub(sub: Subscriber, st: number): void {
-  if (sub.st === COMPUTING || sub.st >= st) return;
+  if (sub.st >= st) return; // Includes COMPUTING, above both CHECK and DIRTY.
   const prev = sub.st;
   sub.st = st;
+  // A pending CHECK promoted to DIRTY has already propagated.
+  if (prev !== CLEAN) return;
   if (sub.k === 1) {
     const e = sub as EffectNode;
-    if (!e.z && !e.q) {
-      e.q = true;
+    if (!e.z) {
       effectQueue.push(e);
       if (!fState && !batchDepth) {
         fState = 1;
         queueMicrotask(flushEffects);
       }
     }
-    return;
-  }
-  if (prev === CLEAN) {
+  } else {
     (sub as DerivedNode<unknown>).s.forEach((c) => markSub(c, CHECK));
   }
 }
@@ -235,42 +232,33 @@ function updateDerived<T>(n: DerivedNode<T>): void {
 }
 
 function runEffect(e: EffectNode): void {
-  if (!e.z) {
-    runCleanups(e.c);
+  if (e.z) return;
+  try {
+    const skip = e.st === CHECK && !depsChanged(e);
+    if (!skip) runCleanups(e.c);
     e.st = CLEAN;
-    try {
-      runSub(e, e.o, e, e.f);
-    } catch (err) {
-      handleError(err, e.o);
-    }
+    if (!skip) runSub(e, e.o, e, e.f);
+  } catch (err) {
+    handleError(err, e.o);
   }
 }
 
 function flushEffects(): void {
   if (fState === 2) return;
   fState = 2;
-  let guard = 0;
+  let cursor = 0, rounds = 0;
   try {
-    while (effectQueue.length) {
-      if (++guard > 1000) {
-        effectQueue.length = 0;
-        throw new Error('effect loop');
-      }
-      const e = effectQueue.shift()!;
-      e.q = false;
-      if (!e.z) {
-        try {
-          if (e.st === DIRTY || (e.st === CHECK && depsChanged(e))) {
-            runEffect(e);
-          } else {
-            e.st = CLEAN;
-          }
-        } catch (err) {
-          handleError(err, e.o);
-        }
-      }
+    // A round may contain any number of independent subscribers. Only
+    // effects enqueued by that round count towards the feedback limit.
+    while (cursor < effectQueue.length) {
+      if (++rounds > 1000) throw new Error('effect loop');
+      const end = effectQueue.length;
+      for (; cursor < end; cursor++) runEffect(effectQueue[cursor]);
     }
   } finally {
+    // An aborted flush must not leave subscribers permanently marked pending.
+    while (cursor < effectQueue.length) effectQueue[cursor++].st = CLEAN;
+    effectQueue.length = 0;
     fState = 0;
   }
 }
@@ -344,7 +332,6 @@ export function createEffect(fn: () => void): () => void {
     dv: [],
     i: 0,
     c: [],
-    q: false,
     z: false,
   };
   if (o && !o.z) (o.ef ??= new Set()).add(e);

@@ -1,3 +1,4 @@
+import { createHydration } from './hydration.js';
 import {
   _ex,
   createChildOwner,
@@ -31,38 +32,44 @@ export type Renderable =
 
 const composingSet = new WeakSet<Element>();
 
-// Minimal non-destructive hydration cursor (null during normal client mount & SSR)
-let hCur: Node | null = null;
-export const _getH = (): Node | null => hCur;
-export const _setH = (n: Node | null): Node | null => {
-  const p = hCur;
-  hCur = n;
-  return p;
+let hydration: ReturnType<typeof createHydration> | undefined;
+export const _getH = () => hydration?.cursor ?? null;
+export const _setH = (n: Node | null) => {
+  if (hydration) hydration.cursor = n;
 };
-export const _hyd = _setH;
+// Keep the original cursor setter available for previously built SSR clients.
+export function _hyd(first: Node | null): Node | null;
+export function _hyd<T>(first: Node, fn: () => T): T;
+export function _hyd<T>(first: Node | null, fn?: () => T): T | Node | null {
+  const previous = hydration;
+  hydration = first ? createHydration(first) : undefined;
+  if (!fn) return previous?.cursor ?? null;
+  try {
+    return fn();
+  } finally {
+    hydration = previous;
+  }
+}
 
 export function _tpl(html: string): () => Node {
   let d: unknown, c: Node;
   return () => {
-    if (hCur && hCur.nodeType === 1) {
-      const el = hCur;
-      hCur = el.nextSibling;
-      return el;
-    }
     if (d !== document) {
       d = document;
       const t = document.createElement('template');
       t.innerHTML = html;
       c = t.content.firstChild!;
     }
-    return c.cloneNode(true);
+    return hydration?.take(c) ?? c.cloneNode(true);
   };
 }
 
 export function _walk(root: Node, path: number[]): Node {
   let cur = root;
-  for (let i = 0; i < path.length; i++)
-    cur = cur.childNodes[path[i]] || cur.appendChild(document.createTextNode(''));
+  for (const index of path) {
+    const children = hydration?.children(cur) ?? cur.childNodes;
+    cur = children[index] || cur.appendChild(document.createTextNode(''));
+  }
   return cur;
 }
 
@@ -141,7 +148,7 @@ export const _input = (el: Element, fn: (value: string, e: Event) => void): void
 
 export function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof Node) return v.nodeType === 11 ? [...v.childNodes] : [v];
+  if (v instanceof Node) return v.nodeType === 11 ? hydration?.children(v) ?? [...v.childNodes] : [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
   return [document.createTextNode(String(v))];
@@ -151,22 +158,14 @@ const rm = (n: Node) => n.parentNode?.removeChild(n);
 const cmt = () => document.createComment('');
 
 const ins = (p: Node | null, nodes: Node[], a: Node) => {
-  if (p) for (let i = 0; i < nodes.length; i++) p.insertBefore(nodes[i], a);
+  if (!p) return;
+  if (hydration) return hydration.insert(p, nodes, a);
+  for (const n of nodes) p.insertBefore(n, a);
 };
 
 export const _fragAnchor = () => {
   const f = document.createDocumentFragment();
   return [f, f.appendChild(cmt())] as const;
-};
-
-const noH = <T>(fn: () => T): T => {
-  const s = hCur;
-  hCur = null;
-  try {
-    return fn();
-  } finally {
-    hCur = s;
-  }
 };
 
 const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
@@ -187,29 +186,32 @@ export function _createSwapper(anchor: Comment) {
   onCleanup(() => clear(true));
   return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
-    if (fn)
-      noH(() => {
-        let bad = 0;
-        o = createChildOwner(undefined, eh && ((e) => ((bad = 1), clear(true), eh(e))));
-        try {
-          const b = runWithOwner(o, () => toNodes(fn()));
-          if (!bad) ins(anchor.parentNode, (nodes = b), anchor);
-        } catch (err) {
-          const c = o;
-          if (!eh) clear(true);
-          handleError(err, c);
-        }
-      });
+    if (fn) {
+      let bad = 0;
+      o = createChildOwner(undefined, eh && ((e) => ((bad = 1), clear(true), eh(e))));
+      try {
+        const b = runWithOwner(o, () => toNodes(fn()));
+        if (!bad) ins(anchor.parentNode, (nodes = b), anchor);
+      } catch (err) {
+        const c = o;
+        if (!eh) clear(true);
+        handleError(err, c);
+      }
+    }
   };
 }
 
-export function _mount(anchor: Comment, value: Renderable | (() => Renderable)): void {
-  if (typeof value === 'function') {
-    const swap = _createSwapper(anchor);
-    createEffect(() => swap(value));
-  } else {
-    noH(() => ins(anchor.parentNode, toNodes(value), anchor));
-  }
+export function _mount(anchor: Comment, value: Renderable | (() => Renderable), lazy = false): void {
+  const render = () => {
+    // Generated children must be evaluated with the slot's own cursor.
+    const child = lazy ? (value as () => Renderable)() : value;
+    if (typeof child === 'function') {
+      const swap = _createSwapper(anchor);
+      createEffect(() => swap(child));
+    } else ins(anchor.parentNode, toNodes(child), anchor);
+  };
+  if (hydration) hydration.slot(anchor, render);
+  else render();
 }
 
 export interface ResourceBranches<T> {
@@ -315,30 +317,28 @@ export function List<T>(
         const nextMap = new Map<string | number, ListEntry<T>>();
         const map = new Int32Array(len);
 
-        noH(() => {
-          for (let i = 0; i < len; i++) {
-            const item = items[i];
-            const k = keyFn(item, i);
-            let e = oldMap.get(k);
-            if (e) {
-              e.x.set(item);
-              e.i.set(i);
-              map[i] = e.j;
-            } else {
-              const o = createChildOwner();
-              const x = createSignal(item);
-              const idx = createSignal(i);
-              const px = _itemProxy(x);
-              const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
-              const n = built.length ? built : [cmt()];
-              e = { k, o, n, x, i: idx, j: i };
-              map[i] = -1;
-            }
-            e.j = i;
-            next[i] = e;
-            nextMap.set(k, e);
+        for (let i = 0; i < len; i++) {
+          const item = items[i];
+          const k = keyFn(item, i);
+          let e = oldMap.get(k);
+          if (e) {
+            e.x.set(item);
+            e.i.set(i);
+            map[i] = e.j;
+          } else {
+            const o = createChildOwner();
+            const x = createSignal(item);
+            const idx = createSignal(i);
+            const px = _itemProxy(x);
+            const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
+            const n = built.length ? built : [cmt()];
+            e = { k, o, n, x, i: idx, j: i };
+            map[i] = -1;
           }
-        });
+          e.j = i;
+          next[i] = e;
+          nextMap.set(k, e);
+        }
 
         for (const e of old) if (!nextMap.has(e.k)) drop(e);
 
@@ -388,6 +388,7 @@ export function mount(
   return (host._kd = createRoot((dispose) => {
     const fn = () => (host._kd === fn && (host._kd = undefined), dispose());
     const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
+    hydration?.finish(container, nodes);
     nodes.forEach((n) => n.parentNode !== container && container.appendChild(n));
     onCleanup(() => nodes.forEach(rm));
     return fn;

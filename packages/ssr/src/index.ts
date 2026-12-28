@@ -667,12 +667,7 @@ export function hydrate(
   if (!firstServerNode) {
     return mount(viewInput, container);
   }
-  _hyd(firstServerNode);
-  try {
-    return mount(viewInput, container);
-  } finally {
-    _hyd(null);
-  }
+  return _hyd(firstServerNode, () => mount(viewInput, container));
 }
 
 export type HydrationStrategy = 'eager' | 'visible' | 'interaction';
