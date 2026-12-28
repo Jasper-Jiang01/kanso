@@ -282,6 +282,8 @@ Pixel-and-interaction 1:1 recreation of `vivo.com.cn` featuring sticky transluce
 pnpm dev:vivo
 ```
 
+The [interactive store example](examples/vivo/shop/README.md) runs at [/shop/](http://localhost:5198/shop/) on the same dev server. It includes local product images, search, SKU selection, cart persistence, simulated checkout and three-browser tests.
+
 ---
 
 ## Verified Bundle Sizes & Benchmarks

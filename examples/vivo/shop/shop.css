@@ -1,0 +1,169 @@
+:root { --ink: #111318; --blue: #0057ed; --paper: #f5f5f5; --max: 1320px; }
+html { scroll-padding-top: 80px }
+body:has(dialog[open]) { overflow: hidden }
+body .store { min-height: 100vh; background: white; color: var(--ink); font: 15px/1.5 "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif }
+.store :is(h1,h2,h3,p) { margin: 0 }
+.store button { color: inherit; cursor: pointer; background: none; padding: 0; border: 0; appearance: none; font: inherit; border-radius: 0; line-height: 1.4; transition: color .2s, background .2s, transform .2s }
+.store button:hover { opacity: 1 }
+.store :focus-visible { outline: 3px solid #4e8bff; outline-offset: 3px }
+.store button:active { transform: scale(.98) }
+.store img { display: block; user-select: none }
+.store .wrap { width: min(87.5%, var(--max)); margin-inline: auto }
+.top { position: sticky; top: 0; background: #fff; z-index: 5 }
+.bar,.controls,.sectionTitle,.total,.footer,.purchase { align-items: center; justify-content: space-between }
+.bar { height: 74px }
+.store .brand { color: #0055f5 }
+.brand svg { width: 91px; height: auto }
+.links { align-items: center; gap: clamp(23px, 3.4vw, 62px) }
+.links button { font-weight: 500; padding: 10px 0; white-space: nowrap }
+.links [data-active=true],.links button:hover,.tools button:hover,.all:hover,.footer button:hover { color: var(--blue) }
+.tools { gap: 17px }
+.tools button { width: 34px; height: 42px }
+.tools .menu { display: none }
+.bag { position: relative }
+.bag .counter { position: absolute; right: -6px; top: 1px; padding: 0 4px; min-width: 17px; font: 600 11px/17px Arial; color: white; background: var(--blue); border-radius: 16px }
+.hero { position: relative; overflow: hidden; background: var(--paper); touch-action: pan-y pinch-zoom }
+.stage { position: relative; margin: auto; width: min(100%, 1500px); height: clamp(470px, 41.5vw, 625px) }
+.campaign { position: absolute; width: 55%; height: auto; right: 2.5%; top: 50%; transform: translateY(-64.5%); pointer-events: none }
+.hero[data-slide="0"] .campaign { mask-image: linear-gradient(90deg, transparent, black 4% 96%, transparent) }
+.intro { position: absolute; top: 47%; transform: translateY(-50%); left: 10.3%; align-items: flex-start }
+.headline { font-size: clamp(60px, 6.3vw, 96px); font-weight: 500; letter-spacing: -.032em; align-items: center; line-height: 1.15; color: #0f1012 }
+.headline .suffix { font-size: .52em; font-weight: 500; margin: .28em 0 0 .24em; letter-spacing: -.045em }
+.zeiss { display: inline-grid; place-items: center; color: white; background: linear-gradient(#003aa8,#0060fe); font: 900 .14em/1 Georgia,serif; letter-spacing: -.065em; width: 3em; aspect-ratio: 1; margin: .8em 0 0 1.2em; clip-path: polygon(0 0,100% 0,100% 100%,75% 93%,50% 91%,25% 93%,0 100%) }
+.store .slogan { font-size: clamp(22px, 2.05vw, 32px); margin-top: 11px; font-weight: 400; letter-spacing: .04em }
+.ctas { gap: 14px; align-items: center; margin-top: 29px }
+.store .pill { border-radius: 99px; min-height: 46px; padding: 0 28px; font-size: 15px; font-weight: 500; white-space: nowrap }
+.store .primary { color: white; background: #141519 }
+.store .primary:hover { background: #0058ea }
+.store .ghost { border: 1px solid #26272a }
+.store .ghost:hover { background: #fff; border-color: #161616 }
+.hero[data-slide="1"] .campaign,.hero[data-slide="2"] .campaign { width: 100%; height: 100%; inset: 0; transform: none; object-fit: cover }
+.hero[data-slide="2"] .intro { left: 55% }
+.controls { position: absolute; bottom: 6%; left: 0; right: 0 }
+.index { gap: 15px; align-items: center; font-size: 13px; letter-spacing: .06em; font-weight: 500; font-variant-numeric: tabular-nums }
+.index p:last-child { color: #757980 }
+.ticks { gap: 4px }
+.ticks button { height: 34px; width: 44px }
+.ticks button::before { content: ""; width: 100%; height: 3px; background: #cfd1d5; border-radius: 2px }
+.ticks [aria-pressed=true]::before { background: #15171a }
+.arrows { gap: 12px }
+.arrows button,.store .close { width: 42px; height: 42px; background: #fff; border-radius: 50% }
+.arrows svg,.close svg,.all svg { width: 18px }
+.arrows button:hover,.store .close:hover { background: #e1e4e9 }
+.catalog,.stories { padding: clamp(38px, 4vw, 68px) 0 0 }
+.store h2 { font-size: clamp(28px, 2.45vw, 38px); font-weight: 600; letter-spacing: -.04em }
+.sectionTitle { margin-bottom: 25px }
+.sectionTitle .all { font-size: 15px; gap: 10px; color: #494c52; padding: 10px 0 10px 10px }
+.all:hover svg,.story:hover svg { transform: translateX(3px) }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(14px, 1.5vw, 26px) }
+.store .card { display: flex; flex-direction: column; gap: 0; justify-content: flex-start; border-radius: 20px; background: #f6f7f9; padding: 10px 8px 30px; overflow: hidden; width: 100% }
+.card .device { height: clamp(165px, 16vw, 248px); width: 100%; display: block; position: relative; margin-bottom: 23px }
+.device img { object-fit: contain; width: 100%; height: 100%; position: absolute; inset: 0; transition: transform .5s; filter: drop-shadow(0 12px 7px #15182214) }
+.device:has(.front) .back { translate: -11% 0 }
+.device .front { translate: 11% 0 }
+.device:has(.front) .back { z-index: 1 }
+.device:has(img:only-child) { translate: 0 7% }
+[data-sku="vivo-buds-clip"] .device img { transform: scale(1.18) }
+@media (hover:hover) {
+  .card:hover .device img { transform: scale(1.05) }
+  .card:hover { background: #f1f3f6 }
+  .card:hover .productName { color: var(--blue) }
+}
+.productName { font-size: clamp(17px,1.45vw,23px); font-weight: 600; letter-spacing: -.025em }
+.muted,.description { color: #676b73; font-size: 14px }
+.card .muted { margin-top: 6px }
+.price { font-size: 17px; font-weight: 500; margin-top: 16px }
+.filters,.options { gap: 10px; flex-wrap: wrap }
+.filters { margin-bottom: 22px }
+.filters button,.options button { border-radius: 40px; background: #f1f3f6; padding: 10px 20px; font-size: 14px }
+.filters [aria-pressed=true],.options [aria-pressed=true] { background: #151619; color: white }
+.storiesRow { gap: 22px; margin-top: 26px }
+.store .story { width: 50%; position: relative; border-radius: 20px; overflow: hidden }
+.story img { width: 100%; transition: transform .6s }
+.story:hover img { transform: scale(1.04) }
+.story ._row { position: absolute; bottom: 6%; left: 6%; width: 88%; align-items: center; justify-content: space-between; font-size: clamp(20px, 2vw, 32px); font-weight: 500 }
+.store .footer { border-top: 1px solid #eee; margin-top: 62px; padding: 38px 0; font-size: 13px; color: #686c75 }
+.footer .brand { color: #1d2026 }
+.footer svg { width: 65px }
+.store dialog.k-dialog { margin: auto; max-width: 490px; max-height: 88dvh; overflow: auto; border: 0; padding: 0; border-radius: 24px; color: var(--ink); box-shadow: 0 10px 64px #191e2a22; overscroll-behavior: contain }
+.store dialog::backdrop { background: #13182060; backdrop-filter: blur(8px) }
+.sheet { padding: 30px; min-height: 220px }
+.sheet .close { height: 35px; width: 35px; background: #f2f3f6 }
+.sheet h2 { font-size: 24px }
+.sheet h3 { margin-top: 18px; font-size: 23px }
+.sheet .description { margin: 8px 0 20px; line-height: 1.8 }
+.sheet .muted { margin-bottom: 10px }
+.search input { border-radius: 14px; margin-bottom: 20px; border: 0; font-size: 16px; padding: 15px; background: #f3f4f7 }
+.sheet .result,.line { width: 100%; gap: 18px; padding: 12px 0; align-items: center; border-bottom: 1px solid #eee; font-size: 16px }
+.result img,.line img { width: 52px; height: 65px; object-fit: contain }
+.result ._svg,.line .subtotal { margin-left: auto }
+.result svg { width: 17px }
+.sheet .result:hover { color: var(--blue) }
+.packshot { width: 100%; height: clamp(140px,28vh,255px); padding: 0 0 26px; object-fit: contain; background: var(--paper); border-radius: 16px }
+.purchase,.total { font-size: 20px; font-weight: 500; margin-top: 26px }
+.purchase .primary { order: 1 }
+.total { font-size: 17px; margin: 20px 0 10px }
+.sheet .ctas { justify-content: end; margin-top: 15px }
+.line { font-size: 15px; gap: 12px }
+.line .muted { font-size: 13px; margin-bottom: 5px }
+.stepper { background: #f4f5f7; border-radius: 30px; align-items: center; width: fit-content }
+.stepper button { width: 36px; height: 34px }
+.stepper svg { width: 16px }
+.quantity { min-width: 26px; text-align: center }
+.sheet .links { flex-direction: column; gap: 4px; align-items: stretch }
+.sheet .links button { justify-content: start; padding: 13px 0; border-bottom: 1px solid #eee }
+@media(max-width: 1000px) {
+  .store .wrap { width: 92% }
+  .intro { left: 6% }
+  .stage { height: 430px }
+  .card .device { height: 16vw }
+  .card .muted { font-size: 12px }
+}
+@media(max-width: 760px) {
+  html { scroll-padding-top: 60px }
+  .store .wrap { width: 90% }
+  .bar { height: 61px }
+  .brand svg { width: 73px }
+  .bar .links { display: none }
+  .tools { gap: 7px }
+  .tools svg { width: 22px }
+  .tools .menu { display: inline-flex }
+  .stage { height: clamp(490px, 76vw + 225px, 660px) }
+  .hero .stage .intro { top: 34px; left: 0; width: 100%; align-items: center; transform: none }
+  .headline { font-size: clamp(49px, 13vw, 68px) }
+  .store .slogan { font-size: 19px; margin-top: 6px }
+  .store .pill { padding: 0 20px; min-height: 41px; font-size: 14px }
+  .ctas { margin-top: 18px; gap: 12px }
+  .campaign { width: min(96%, 520px); left: 50%; top: auto; bottom: 8px; transform: translateX(-50%) }
+  .hero[data-slide="1"] .campaign,.hero[data-slide="2"] .campaign { inset: auto auto 68px 50%; transform: translateX(-50%); width: min(150%, 810px); height: min(68vw, 360px); object-fit: cover; object-position: right }
+  .hero[data-slide="1"] .campaign { left: auto; right: 0; width: 100%; transform: none }
+  .hero[data-slide="2"] .campaign { left: 74%; object-position: left }
+  .controls { bottom: 15px }
+  .arrows button { width: 36px; height: 36px }
+  .arrows { gap: 8px }
+  .index { gap: 8px; font-size: 12px }
+  .ticks button { width: 28px }
+  .cards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+  .card .device { height: min(39vw,210px); margin-bottom: 18px }
+  .store .card { padding: 4px 4px 20px; border-radius: 15px }
+  .productName { font-size: clamp(14px,3.85vw,18px) }
+  .price { font-size: 15px; margin-top: 10px }
+  .store h2 { font-size: 23px }
+  .catalog,.stories { padding-top: 28px }
+  .sectionTitle { margin-bottom: 14px }
+  .sectionTitle .all { font-size: 13px; gap: 6px }
+  .filters { gap: 5px }
+  .filters button { padding: 7px 9px; font-size: 12px }
+  .storiesRow { margin-top: 16px; flex-direction: column; gap: 14px }
+  .store .story { width: 100% }
+  .store .footer { flex-direction: column; gap: 14px; font-size: 12px; text-align: center; margin-top: 28px; padding: 24px 0 }
+  .sheet { padding: 21px }
+  .options button { padding: 9px 12px; font-size: 13px }
+  .line { font-size: 13px; gap: 8px }
+  .line img { width: 38px }
+  .line .muted { font-size: 11px }
+  .sheet .ctas { flex-wrap: wrap }
+}
+@media(prefers-reduced-motion: reduce) {
+  .store * { transition: none !important }
+}

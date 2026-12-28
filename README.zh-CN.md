@@ -282,6 +282,8 @@ pnpm --filter @kanso/taobao dev
 pnpm dev:vivo
 ```
 
+[可交互商城示例](examples/vivo/shop/README.md) 在同一开发服务器的 [/shop/](http://localhost:5198/shop/) 路径运行。包含本地商品图、搜索、选配、购物袋、模拟结算和三浏览器测试。
+
 ---
 
 ## 实测包体积红线与性能基准

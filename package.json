@@ -19,6 +19,7 @@
     "bench:compiler": "node scripts/benchmark-compiler.mjs",
     "bench:incremental": "node scripts/benchmark-incremental.mjs",
     "bench:modules": "node scripts/benchmark-modules.mjs",
+    "bench:vivo": "node scripts/benchmark-vivo.mjs",
     "bench:browser": "node scripts/benchmark-browser.mjs",
     "bench:http": "node scripts/benchmark-http.mjs",
     "perf:check": "node scripts/performance-gate.mjs",
