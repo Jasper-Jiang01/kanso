@@ -107,6 +107,7 @@ for (const compile of [compileKanso, compileKansoBrowser]) {
       expect(reference.log.at(-1)).toBe('end');
       expect(reference.remaining).toBe(0);
       expect(trace(result.code)).toEqual(reference);
+      expect(trace(compile(source, 'raw.ts', undefined, { optimize: false }).code)).toEqual(reference);
     });
 
     it('matches explicit runtime getters when the compiler supplies the reactive wrappers', () => {
@@ -161,7 +162,7 @@ for (const compile of [compileKanso, compileKansoBrowser]) {
     });
 
     it('lowers each options callback once with explicit or shorthand sources', () => {
-      const result = compile(`
+      const callbacks = `
         import { Dialog, VirtualList, Text, Column } from '@kanso/core';
         export function app(items, open) {
           return Column(
@@ -171,8 +172,11 @@ for (const compile of [compileKanso, compileKansoBrowser]) {
             VirtualList({items, renderItem: r => Text(r.x)})
           );
         }
-      `);
-      expect(result.stats.templatesExtracted).toBe(5);
+      `;
+      const result = compile(callbacks);
+      // Both virtual rows use the same HTML but bind distinct expressions.
+      expect(compile(callbacks, 'callbacks.ts', undefined, { optimize: false }).stats.templatesExtracted).toBe(5);
+      expect(result.stats.templatesExtracted).toBe(4);
       expect(result.stats.dynamicSlotsBound).toBe(6);
       expect(result.code).toContain('items: _read(');
       expect(result.code).toContain('open: _read(');

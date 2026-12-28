@@ -287,6 +287,8 @@ function build<S extends object>(
   def(inst, 'persist', {
     value: (storageKey: string, opts?: PersistOptions<S>) =>
       extend((i) => {
+        // A server render can run alongside a browser or a Node storage shim.
+        if (getOwner()?.host) return;
         let storage: Storage | undefined;
         try {
           const lsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

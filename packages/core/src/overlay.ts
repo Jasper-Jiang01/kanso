@@ -1,4 +1,5 @@
 import {
+  _host,
   createChildOwner,
   createEffect,
   disposeOwner,
@@ -20,16 +21,17 @@ export interface DialogOptions {
 
 function renderToElements(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof DocumentFragment) return [...v.childNodes];
-  if (v instanceof Node) return [v];
+  if (v instanceof _host().DocumentFragment) return [...v.childNodes];
+  if (v instanceof _host().Node) return [v];
   if (Array.isArray(v)) return v.flatMap(renderToElements);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return renderToElements(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 export function Dialog(opts: DialogOptions): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
+      const { document } = _host();
       const dlg = document.createElement('dialog');
       dlg.className = 'k-dialog';
       dlg.setAttribute('aria-modal', 'true');
@@ -95,7 +97,7 @@ export function Dialog(opts: DialogOptions): RenderableObject {
         const isOpen = readOpen();
         if (isOpen) {
           if (!dlg.open && !dlg.hasAttribute('open')) {
-            lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            lastFocus = document.activeElement instanceof _host().HTMLElement ? document.activeElement : null;
             // Blur active trigger button before `showModal()` so Chromium's C++ `HTMLDialogElement::close()`
             // does not synchronously re-focus and re-activate the trigger `<button>` during an `Enter` key press!
             lastFocus?.blur?.();
@@ -126,7 +128,16 @@ export function Dialog(opts: DialogOptions): RenderableObject {
   };
 }
 
-let popSeq = 0;
+// Counters follow the request document, including late stream chunks.
+const sequences = new WeakMap<object, Map<string, number>>();
+export function _nextId(prefix: string): string {
+  const key = _host().document ?? globalThis;
+  let counters = sequences.get(key);
+  if (!counters) sequences.set(key, counters = new Map());
+  const n = (counters.get(prefix) ?? 0) + 1;
+  counters.set(prefix, n);
+  return prefix + n;
+}
 
 export interface PopoverOptions {
   id?: string;
@@ -138,13 +149,13 @@ export interface PopoverOptions {
 export function Popover(opts: PopoverOptions): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const id = opts.id ?? `k-pop-${++popSeq}`;
-      const wrap = document.createElement('div');
+      const id = opts.id ?? _nextId('k-pop-');
+      const wrap = _host().document.createElement('div');
       wrap.className = 'k-row _row';
       wrap.style.display = 'inline-flex';
       wrap.style.position = 'relative';
 
-      const btn = document.createElement('button');
+      const btn = _host().document.createElement('button');
       btn.type = 'button';
       btn.className = `k-btn _btn${opts.variant ? ` k-v-${opts.variant} _v_${opts.variant}` : ''}`;
       btn.textContent = opts.label;
@@ -152,7 +163,7 @@ export function Popover(opts: PopoverOptions): RenderableObject {
       btn.setAttribute('aria-expanded', 'false');
       btn.setAttribute('aria-controls', id);
 
-      const panel = document.createElement('div');
+      const panel = _host().document.createElement('div');
       panel.id = id;
       panel.className = 'k-popover';
       panel.setAttribute('popover', 'auto');

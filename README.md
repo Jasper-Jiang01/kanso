@@ -247,7 +247,7 @@ flowchart LR
 * **DevTools Visual Source Inspector**: `Alt+Click` any live DOM node (or toggle `🎯 Pick` in `@kanso/devtools`) to trace its exact `.ts` source file & line (`data-k-loc`) alongside Time-Travel state snapshots.
 
 ### 4. Zero-Dependency Out-of-Order Streaming Edge SSR & In-Place Hydration (`@kanso/ssr`)
-* Renders on Node.js, Cloudflare Workers, Deno, or Bun at **~80,000 pages/sec** with zero `jsdom`/`happy-dom` dependencies, `AsyncLocalStorage` request isolation (`renderSSRAsync`), and **Out-of-Order Async Streaming (`AsyncBoundary` + `renderToStreamAsync`)** that flushes fast async chunks immediately without head-of-line blocking.
+* Each SSR request owns its document, effect queue and theme. `renderSSRAsync` and `renderToStreamAsync` run without installing DOM globals. For custom nodes use `RawHTML(doc => doc.createTextNode('hello'))` inside the render. Create mutable models per request. `AsyncBoundary` can stream completed chunks out of order.
 * **Non-Destructive In-Place Island Hydration (`Island` / `hydrateIslands`)**: Adopts existing server DOM nodes in place (preserving element identity, input focus, and replaying capture-phase clicks before JS finishes loading).
 
 ---
@@ -359,6 +359,7 @@ pnpm bench                         # Run reproducible benchmark suite
 pnpm bench:list                    # Field mutation timing and key, binding and DOM counts
 pnpm bench:compiler                # Warm compile times across the example corpus
 pnpm bench:compiler ../baseline    # Optional comparison with another built checkout
+pnpm bench:incremental ../baseline # Paired compilation, Vite and SSR timings
 pnpm exec playwright install --only-shell chromium firefox webkit
 pnpm test:browser                  # Run the real browser suite after pnpm build
 ```

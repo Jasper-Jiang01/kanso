@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './fixtures.mjs';
 import { buildSync, transformSync } from 'esbuild';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -216,4 +217,78 @@ test('the generated SSR starter hydrates its island on the first pointer interac
   expect(await page.evaluate(() => window.initialButton === document.querySelector('button'))).toBe(true);
   await island.getByRole('button').click();
   await expect(island).toContainText('Island Hits: 3');
+});
+
+test('browser compiler reuses identical templates while each clone tracks its own effect', async ({ page }) => {
+  await page.setContent('<main></main>');
+  await page.addScriptTag({ content: bundle(`
+    import { createIncrementalBrowserCompiler } from './packages/compiler/dist/browser.js';
+    window.session = createIncrementalBrowserCompiler();
+  `) });
+  const result = await page.evaluate(() => {
+    const src = `import { Text, model, Column } from '@kanso/core';
+      export const state = model({left:'A', right:'B'});
+      const left = () => Text(state.left);
+      const right = () => Text(state.right);
+      export const app = () => Column([left(), right()]);`;
+    const build = () => window.session.compile(src, 'clones.ts');
+    build();
+    const hit = build();
+    return { code: hit.code, stats: window.session.stats, count: hit.stats.templatesExtracted };
+  });
+  expect(result.stats).toMatchObject({ hits: 1, misses: 1 });
+  expect(result.count).toBe(2);
+  await page.addScriptTag({ content: bundle(result.code + `
+    import { mount } from '@kanso/core';
+    window.state = state;
+    window.stopApp = mount(app, document.querySelector('main'));
+  `) });
+  await expect(page.locator('p')).toHaveText(['A', 'B']);
+  await page.evaluate(() => { window.state.right = 'updated'; });
+  await expect(page.locator('p')).toHaveText(['A', 'updated']);
+  await page.evaluate(() => { window.stopApp(); window.state.dispose(); });
+  await expect(page.locator('main > *')).toHaveCount(0);
+});
+
+test('concurrent SSR inside a page leaves native DOM and styles intact', async ({ page }) => {
+  await page.setContent('<main>native</main>');
+  await page.addScriptTag({ content: bundle(`
+    import { Match, Text, model } from '@kanso/core';
+    import { renderSSR, renderSSRAsync } from '@kanso/ssr';
+    import { createRouter } from './packages/router/dist/index.js';
+    const url = location.href;
+    window.route = renderSSR(() => {
+      const router = createRouter({ routes: [], mode: 'hash', initialUrl: '/server' });
+      const initial = router.path();
+      router.push('/other');
+      router.dispose();
+      return [initial, router.path(), String(url === location.href)];
+    }).html;
+    const globals = [document, Node, HTMLElement, DocumentFragment];
+    const unchanged = () => [document, Node, HTMLElement, DocumentFragment].every((v,i) => v === globals[i]);
+    const run = async id => {
+      const store = model({ id }).resource('data', s => s.id,
+        key => new Promise(resolve => setTimeout(() => resolve(key), 10)));
+      try {
+        return await renderSSRAsync(() => Match(store.data, {
+          ready: n => Text('row'+n).hover({ opacity: n/10 }),
+        }), { models: {store}, includeBaseCss: false });
+      } finally { store.dispose(); }
+    };
+    window.requests = Promise.all([run(2), run(8)]).then(([a,b]) =>
+      [a.html, a.css, b.html, b.css, unchanged(), document.head.querySelectorAll('style').length]);
+    window.during = unchanged();
+  `) });
+  expect(await page.evaluate(() => window.during)).toBe(true);
+  expect(await page.evaluate(() => window.route)).toBe('/server/othertrue');
+  const [left, a, right, b, after, styles] = await page.evaluate(() => window.requests);
+  expect(left).toContain('row2');
+  expect(right).toContain('row8');
+  expect(a).toContain('opacity:0.2');
+  expect(a).not.toContain('opacity:0.8');
+  expect(b).toContain('opacity:0.8');
+  expect(b).not.toContain('opacity:0.2');
+  expect(after).toBe(true);
+  expect(styles).toBe(0);
+  await expect(page.locator('main')).toHaveText('native');
 });

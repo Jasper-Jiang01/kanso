@@ -1,4 +1,6 @@
 import {
+  _host,
+  _nextId,
   Badge,
   Box,
   Button,
@@ -36,11 +38,11 @@ function unwrap<T>(v: MaybeReactive<T>): T {
 
 function toNodeList(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof DocumentFragment) return [...v.childNodes];
-  if (v instanceof Node) return [v];
+  if (v instanceof _host().DocumentFragment) return [...v.childNodes];
+  if (v instanceof _host().Node) return [v];
   if (Array.isArray(v)) return v.flatMap(toNodeList);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodeList(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 // ============================================================================
@@ -188,13 +190,14 @@ export const clickOutsideDirective: DomDirective<HTMLElement, ClickOutsideOption
     const target = ev.target as Node | null;
     if (target && !el.contains(target)) latest?.onOutside?.();
   };
-  document.addEventListener('pointerdown', handler, true);
+  const { document } = _host();
+  document.addEventListener?.('pointerdown', handler, true);
   return {
     update(next) {
       latest = next;
     },
     destroy() {
-      document.removeEventListener('pointerdown', handler, true);
+      document.removeEventListener?.('pointerdown', handler, true);
     },
   };
 };
@@ -315,6 +318,7 @@ export function Drawer(opts: DrawerOptions): RenderableObject {
       const side = opts.side ?? 'right';
       const w = typeof opts.width === 'number' ? `${opts.width}px` : (opts.width ?? '400px');
 
+      const { document } = _host();
       const dlg = document.createElement('dialog');
       dlg.className = 'k-dialog k-drawer';
       dlg.dataset.side = side;
@@ -574,15 +578,13 @@ export function Combobox<V extends string = string>(opts: ComboboxOptions<V>): V
 // 5. Tooltip — Accessible Hover & Keyboard-Focus Floating Pill
 // ============================================================================
 
-let tooltipCounter = 0;
-
 export function Tooltip(
   label: MaybeReactive<string>,
   trigger: Renderable,
   placement: 'top' | 'bottom' = 'top'
 ): ViewBuilder {
   const visible = createSignal(false);
-  const tipId = `k-tip-${++tooltipCounter}`;
+  const tipId = _nextId('k-tip-');
 
   return Box(
     Box(trigger).attr('aria-describedby', tipId),
@@ -723,7 +725,7 @@ export function DynamicVirtualList<T>(opts: DynamicVirtualListOptions<T>): Rende
       const overscan = opts.overscan ?? 4;
       const maxPoolSlots = Math.ceil(viewH / Math.max(16, Math.floor(estH * 0.6))) + overscan * 2 + 4;
 
-      const viewport = document.createElement('div');
+      const viewport = _host().document.createElement('div');
       viewport.className = 'k-vlist k-dyn-vlist';
       Object.assign(viewport.style, {
         height: `${viewH}px`,
@@ -732,7 +734,7 @@ export function DynamicVirtualList<T>(opts: DynamicVirtualListOptions<T>): Rende
         willChange: 'transform',
       });
 
-      const runway = document.createElement('div');
+      const runway = _host().document.createElement('div');
       runway.style.position = 'relative';
       runway.style.width = '100%';
       viewport.appendChild(runway);
@@ -822,7 +824,7 @@ export function DynamicVirtualList<T>(opts: DynamicVirtualListOptions<T>): Rende
           const owner = createChildOwner();
           const itemSig = createSignal(initialItem);
           const indexSig = createSignal(dataIdx);
-          const wrapper = document.createElement('div');
+          const wrapper = _host().document.createElement('div');
           Object.assign(wrapper.style, {
             position: 'absolute',
             top: '0',

@@ -1,4 +1,5 @@
 import {
+  _host,
   RENDER_SYMBOL,
   _attr,
   _class,
@@ -133,8 +134,10 @@ export function route<const Path extends string>(record: RouteRecord<Path>): Rou
 }
 
 export function createRouter(options: RouterOptions): Router {
-  const mode: RouterMode =
-    options.mode ?? (typeof window === 'undefined' ? 'memory' : 'history');
+  const { document } = _host();
+  const mode: RouterMode = document !== globalThis.document
+    ? 'memory'
+    : options.mode ?? (typeof window === 'undefined' ? 'memory' : 'history');
 
   const readCurrentUrl = (): string => {
     if (mode === 'memory' || typeof window === 'undefined') {
@@ -270,18 +273,18 @@ export function createRouter(options: RouterOptions): Router {
 
 function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof DocumentFragment) return [...v.childNodes];
-  if (v instanceof Node) return [v];
+  if (v instanceof _host().DocumentFragment) return [...v.childNodes];
+  if (v instanceof _host().Node) return [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 export function RouterOutlet(router: Router): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const frag = document.createDocumentFragment();
-      const anchor = frag.appendChild(document.createComment('k-outlet'));
+      const frag = _host().document.createDocumentFragment();
+      const anchor = frag.appendChild(_host().document.createComment('k-outlet'));
 
       let activeRoute: RouteRecord<any> | null | undefined = undefined;
       let routeOwner: Owner | null = null;
@@ -362,13 +365,13 @@ export function Link(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const a = document.createElement('a');
+      const a = _host().document.createElement('a');
       a.href = router.href(to);
       a.className = opts.class ?? 'k-btn _btn';
       a.style.textDecoration = 'none';
 
       if (typeof label === 'function') {
-        const t = document.createTextNode('');
+        const t = _host().document.createTextNode('');
         a.appendChild(t);
         createEffect(() => {
           t.data = label();

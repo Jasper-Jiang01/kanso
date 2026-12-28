@@ -1,3 +1,4 @@
+import { incremental } from './incremental.js';
 import * as acorn from 'acorn';
 import { transform } from 'sucrase';
 import {
@@ -83,3 +84,6 @@ export function compileKansoBrowser(
     };
   }
 }
+
+export type { IncrementalOptions } from './incremental.js';
+export const createIncrementalBrowserCompiler = (capacity?: number) => incremental(compileKansoBrowser, capacity);

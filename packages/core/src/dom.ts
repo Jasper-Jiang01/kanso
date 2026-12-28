@@ -1,5 +1,6 @@
 import { createHydration } from './hydration.js';
 import {
+  _host,
   _ex,
   createChildOwner,
   createEffect,
@@ -52,13 +53,15 @@ export function _hyd<T>(first: Node | null, fn?: () => T): T | Node | null {
 }
 
 export function _tpl(html: string): () => Node {
-  let d: unknown, c: Node;
+  // Do not retain another request's document through a module-level factory.
+  const cache = new WeakMap<Document, Node>();
   return () => {
-    if (d !== document) {
-      d = document;
+    const { document } = _host();
+    let c = cache.get(document);
+    if (!c) {
       const t = document.createElement('template');
       t.innerHTML = html;
-      c = t.content.firstChild!;
+      cache.set(document, c = t.content.firstChild!);
     }
     return hydration?.take(c) ?? c.cloneNode(true);
   };
@@ -68,7 +71,7 @@ export function _walk(root: Node, path: number[]): Node {
   let cur = root;
   for (const index of path) {
     const children = hydration?.children(cur) ?? cur.childNodes;
-    cur = children[index] || cur.appendChild(document.createTextNode(''));
+    cur = children[index] || cur.appendChild(_host().document.createTextNode(''));
   }
   return cur;
 }
@@ -111,7 +114,6 @@ export const _style = (el: HTMLElement, prop: string, g: () => string): void =>
       : ((el.style as unknown as Record<string, string>)[prop] = String(v))
   );
 
-let rDoc: unknown;
 const hClick = (e: Event & { _k?: 1 }) => {
   if (!e._k) {
     e._k = 1;
@@ -127,7 +129,7 @@ const hClick = (e: Event & { _k?: 1 }) => {
 export const _on = (el: Element, ev: string, fn: EventListener): void => {
   const t = el as Element & { _kc?: EventListener };
   if (ev === 'click' && !t._kc) {
-    if (rDoc !== document) (rDoc = document).addEventListener?.(ev, hClick);
+    _host().document.addEventListener?.(ev, hClick);
     t._kc = fn;
   } else {
     el.addEventListener(ev, fn);
@@ -148,14 +150,14 @@ export const _input = (el: Element, fn: (value: string, e: Event) => void): void
 
 export function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof Node) return v.nodeType === 11 ? hydration?.children(v) ?? [...v.childNodes] : [v];
+  if (v instanceof _host().Node) return v.nodeType === 11 ? hydration?.children(v) ?? [...v.childNodes] : [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 const rm = (n: Node) => n.parentNode?.removeChild(n);
-const cmt = () => document.createComment('');
+const cmt = () => _host().document.createComment('');
 
 const ins = (p: Node | null, nodes: Node[], a: Node) => {
   if (!p) return;
@@ -164,14 +166,14 @@ const ins = (p: Node | null, nodes: Node[], a: Node) => {
 };
 
 export const _fragAnchor = () => {
-  const f = document.createDocumentFragment();
+  const f = _host().document.createDocumentFragment();
   return [f, f.appendChild(cmt())] as const;
 };
 
-const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
-  const snap = !imm && o && _ex ? list.slice() : null;
-  const deferred = snap && _ex!(o!, () => snap.forEach(rm));
-  if (o) disposeOwner(o);
+const leaveNodes = (o: Owner, list: Node[], imm?: boolean) => {
+  // Each mount owns its array. Replacement assigns a new array.
+  const deferred = !imm && _ex?.(o, () => list.forEach(rm));
+  disposeOwner(o);
   if (!deferred) list.forEach(rm);
 };
 
@@ -179,7 +181,7 @@ export function _createSwapper(anchor: Comment) {
   let o: Owner | null = null,
     nodes: Node[] = [];
   const clear = (imm?: boolean) => {
-    if (o || nodes.length) leaveNodes(o, nodes, imm);
+    if (o) leaveNodes(o, nodes, imm);
     o = null;
     nodes = [];
   };
@@ -267,10 +269,9 @@ function computeLIS(a: Int32Array): number[] {
       const m = (lo + hi) >> 1;
       a[r[m]] < v ? (lo = m + 1) : (hi = m);
     }
-    if (lo === r.length || v < a[r[lo]]) {
-      if (lo) p[i] = r[lo - 1];
-      r[lo] = i;
-    }
+    // lo is already the lower bound; ties can use the newest predecessor.
+    if (lo) p[i] = r[lo - 1];
+    r[lo] = i;
   }
   for (let k = r.length, l = r[k - 1]; k--; l = p[l]) r[k] = l;
   return r;
@@ -331,8 +332,8 @@ export function List<T>(
             const idx = createSignal(i);
             const px = _itemProxy(x);
             const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
-            const n = built.length ? built : [cmt()];
-            e = { k, o, n, x, i: idx, j: i };
+            if (!built.length) built.push(cmt());
+            e = { k, o, n: built, x, i: idx, j: i };
             map[i] = -1;
           }
           e.j = i;
@@ -345,7 +346,7 @@ export function List<T>(
         const lis = computeLIS(map);
         for (let i = len - 1, li = lis.length - 1, ref: Node = anchor; i >= 0; i--) {
           const e = next[i];
-          if (map[i] >= 0 && li >= 0 && i === lis[li]) li--;
+          if (i === lis[li]) li--;
           else ins(parent, e.n, ref);
           ref = e.n[0];
         }
@@ -369,14 +370,14 @@ export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Render
         toNodes(render ? render(mOrFn as M) : (mOrFn as () => Renderable)())
       );
       if (nodes.length === 1) return nodes[0];
-      const f = document.createDocumentFragment();
+      const f = _host().document.createDocumentFragment();
       f.append(...nodes);
       return f;
     },
   });
 }
 
-type HmrElement = Element & { _kd?: () => void; _ke?: 1 };
+type HmrElement = Element & { _kd?: () => void };
 
 export function mount(
   viewInput: Renderable | (() => Renderable),
@@ -384,7 +385,8 @@ export function mount(
 ): () => void {
   const host = container as HmrElement;
   host._kd?.();
-  if (!host.isConnected && !host._ke) ((host._ke = 1), host.addEventListener('click', hClick));
+  // EventTarget deduplicates the same listener and capture flag.
+  if (!host.isConnected) host.addEventListener('click', hClick);
   return (host._kd = createRoot((dispose) => {
     const fn = () => (host._kd === fn && (host._kd = undefined), dispose());
     const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);

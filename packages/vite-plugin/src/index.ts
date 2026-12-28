@@ -6,6 +6,7 @@ import {
   AtomicCssSheet,
   BASE_ATOMIC_CSS,
   compileKanso,
+  createIncrementalCompiler,
   extractModuleConstants,
   formatAtomicRule,
   type CompileStats,
@@ -68,12 +69,23 @@ export function kansoPlugin(): Plugin {
   const emittedKeys = new Set<string>();
   const cssChunks = new Map<string, string>();
   const perFileStats = new Map<string, CompileStats>();
-  const constCache = new Map<string, { mtimeMs: number; consts: Record<string, StaticConstValue> }>();
+  const compiler = createIncrementalCompiler();
+  const imports = new Map<string, Set<string>>();
+  const constCache = new Map<string, { source: string; consts: Record<string, StaticConstValue> }>();
   const constImporters = new Map<string, Set<string>>();
   let chunkSeq = 0;
   let sampleSnippet = '';
   let isServe = false;
   let server: ViteDevServer | null = null;
+
+  function forgetImports(id: string) {
+    for (const file of imports.get(id) ?? []) {
+      const users = constImporters.get(file);
+      users?.delete(id);
+      if (!users?.size) constImporters.delete(file);
+    }
+    imports.delete(id);
+  }
 
   const resolveTsSibling = (specifier: string, importerId: string): string | null => {
     if (!specifier.startsWith('.')) return null;
@@ -97,7 +109,9 @@ export function kansoPlugin(): Plugin {
     const resolved = resolveTsSibling(specifier, importerId);
     if (!resolved) return null;
     try {
-      const st = fs.statSync(resolved);
+      let deps = imports.get(importerId);
+      if (!deps) imports.set(importerId, deps = new Set());
+      deps.add(resolved);
       let dependents = constImporters.get(resolved);
       if (!dependents) {
         dependents = new Set();
@@ -106,11 +120,11 @@ export function kansoPlugin(): Plugin {
       dependents.add(importerId);
 
       const hit = constCache.get(resolved);
-      if (hit && hit.mtimeMs === st.mtimeMs) return hit.consts;
-
+      // Sources may be replaced while preserving the filesystem timestamp.
       const src = fs.readFileSync(resolved, 'utf8');
+      if (hit?.source === src) return hit.consts;
       const consts = extractModuleConstants(src, resolved);
-      constCache.set(resolved, { mtimeMs: st.mtimeMs, consts });
+      constCache.set(resolved, { source: src, consts });
       return consts;
     } catch {
       return null;
@@ -154,6 +168,8 @@ export function kansoPlugin(): Plugin {
       emittedKeys.clear();
       cssChunks.clear();
       perFileStats.clear();
+      compiler.clear();
+      imports.clear();
       constCache.clear();
       constImporters.clear();
       chunkSeq = 0;
@@ -162,11 +178,13 @@ export function kansoPlugin(): Plugin {
 
     handleHotUpdate(ctx) {
       const cleanFile = ctx.file.split('?')[0];
+      compiler.invalidate(cleanFile);
       constCache.delete(cleanFile);
       const importers = constImporters.get(cleanFile);
       if (importers && importers.size > 0) {
         const extra = [];
         for (const imp of importers) {
+          compiler.invalidate(imp);
           const mod = ctx.server.moduleGraph.getModuleById(imp);
           if (mod) {
             ctx.server.moduleGraph.invalidateModule(mod);
@@ -203,15 +221,20 @@ export function kansoPlugin(): Plugin {
     transform(code, id) {
       const cleanId = id.split('?')[0];
       if (!cleanId.endsWith('.ts') || cleanId.includes('node_modules')) return null;
-      if (!code.includes('@kanso/core')) return null;
+      if (isServe) {
+        forgetImports(cleanId);
+        perFileStats.delete(cleanId);
+      }
+      if (!code.includes('@kanso/core')) {
+        compiler.invalidate(cleanId);
+        return null;
+      }
 
       // In serve mode, compile each file into its own deterministic sheet so HMR re-transforms
       // never orphan shared atomic CSS rules (`_row`, `_box`, etc.) owned by that module!
-      const targetSheet = isServe ? new AtomicCssSheet() : sheet;
-      const result = compileKanso(code, cleanId, targetSheet, {
-        devSourceLoc: isServe,
-        resolveImportedConsts,
-      });
+      const result = isServe
+        ? compiler.compile(code, cleanId, { devSourceLoc: true, resolveImportedConsts })
+        : compileKanso(code, cleanId, sheet, { resolveImportedConsts });
       if (isServe && result.transformed) {
         for (const [cls, body] of result.rules) {
           sheet.addRaw(cls, body);

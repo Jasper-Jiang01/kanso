@@ -1,9 +1,11 @@
+import { _host } from './signal.js';
 // A server document owns its rules. Browser deduplication belongs to the
 // actual style element, so removing it (e.g. HMR) also resets its cache.
 const sheets = new WeakMap<HTMLHeadElement, { element: HTMLStyleElement; keys: Set<string> }>();
 
 export function injectRuntimeRule(key: string, cssRule: string): void {
-  if (typeof document === 'undefined') return;
+  const { document } = _host();
+  if (!document) return;
   const serverRules = (document as Document & { _kansoStyles?: Map<string, string> })._kansoStyles;
   if (serverRules) {
     serverRules.set(key, cssRule);

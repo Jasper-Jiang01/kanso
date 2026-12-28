@@ -2,8 +2,7 @@ import * as KansoCore from '@kanso/core';
 import * as KansoRuntime from '@kanso/core/runtime';
 import * as KansoUI from '@kanso/ui';
 import {
-  AtomicCssSheet,
-  compileKansoBrowser,
+  createIncrementalBrowserCompiler,
   type CompileStats,
   type CompileWarning,
 } from '@kanso/compiler/browser';
@@ -35,14 +34,16 @@ export interface SandboxRunOptions {
   minifyCss?: boolean;
 }
 
+const compiler = createIncrementalBrowserCompiler(1);
+
 export function compileAndMountSandbox(
   tsSource: string,
   stageEl: HTMLElement,
   opts: SandboxRunOptions = {}
 ): SandboxRunOutput {
   const t0 = performance.now();
-  const sheet = new AtomicCssSheet({ minify: Boolean(opts.minifyCss) });
-  const res = compileKansoBrowser(tsSource, 'playground.ts', sheet, {
+  const res = compiler.compile(tsSource, 'playground.ts', {
+    minifyCss: opts.minifyCss,
     devSourceLoc: !opts.minifyCss,
   });
   const compileMs = Number((performance.now() - t0).toFixed(2));

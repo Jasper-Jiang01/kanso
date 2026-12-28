@@ -1,4 +1,4 @@
-import { createSignal } from './signal.js';
+import { _host, createSignal } from './signal.js';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -37,21 +37,30 @@ const TOKEN_VAR_MAP: Record<keyof ThemeTokens, string> = {
   success: '--k-success',
 };
 
-const modeSig = createSignal<ThemeMode>('dark');
+const clientMode = createSignal<ThemeMode>('dark');
+const themes = new WeakMap<Document, typeof clientMode>();
+function themeSignal() {
+  const { document } = _host();
+  if (!document || document === globalThis.document) return clientMode;
+  let current = themes.get(document);
+  if (!current) themes.set(document, current = createSignal<ThemeMode>('dark'));
+  return current;
+}
 
 export function getTheme(): ThemeMode {
-  return modeSig();
+  return themeSignal()();
 }
 
 export function setTheme(mode: ThemeMode): void {
-  modeSig.set(mode);
+  themeSignal().set(mode);
+  const { document } = _host();
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.kansoTheme = mode;
   }
 }
 
 export function toggleTheme(): ThemeMode {
-  const next: ThemeMode = modeSig() === 'dark' ? 'light' : 'dark';
+  const next: ThemeMode = themeSignal()() === 'dark' ? 'light' : 'dark';
   setTheme(next);
   return next;
 }
@@ -71,11 +80,12 @@ export function defineTheme(config: ThemeConfig): string {
     tokensToBlock(':root,[data-kanso-theme="dark"]', config.dark) +
     tokensToBlock('[data-kanso-theme="light"]', config.light);
 
+  const { document } = _host();
   if (typeof document !== 'undefined' && css) {
-    let el = document.head.querySelector('style[data-kanso-theme]') as HTMLStyleElement | null;
+    let el = document.head.querySelector?.('style[data-kanso-theme]') as HTMLStyleElement | null;
     if (!el) {
       el = document.createElement('style');
-      el.dataset.kansoTheme = 'true';
+      el.setAttribute('data-kanso-theme', 'true');
       document.head.appendChild(el);
     }
     el.textContent = css;

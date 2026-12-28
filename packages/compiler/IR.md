@@ -28,3 +28,25 @@ pnpm test:browser
 `tests/browser/compiler.spec.mjs` runs native form interactions, SSR adoption across compiler front ends, nested list transitions, a 10,000-row mutation count and the generated SSR starter. Run a single engine with `pnpm test:browser --project=chromium`. The starter uses the local workspace packages.
 
 For a paired comparison, build both checkouts and run `ROUNDS=50 pnpm bench:compiler ../baseline` in the candidate. The same example sources are used on both sides. Five warm-up batches precede alternating timed batches. Reported times cover a whole corpus in Node, including source maps. The browser entry here measures its compiler implementation in Node. Page interaction tests run separately in Playwright. Set `STRICT_OUTPUT=1` to fail on any output change, including stats and maps. Inspect intentional changes before accepting a new baseline.
+
+## Optimizations and incremental compilation
+
+Both entry points enable the passes in `optimize.ts` by default. Use `{ optimize: false }` as the fourth argument to either single-shot compiler for a control build. Literal compaction runs before path planning. It stops at bindings, dynamic slots, elements and raw markup. Equal serialized HTML within one module shares a template factory. Each invocation clones its own DOM and installs independent bindings. `templatesExtracted` counts factories. A walk can start at the nearest ancestor that already has a pointer. The emitter resolves pointers in dependency order before mounts and effects.
+
+Use one incremental session per project or playground. The browser entry exposes `createIncrementalBrowserCompiler` with the same interface.
+
+```ts
+import { createIncrementalCompiler } from '@kanso/compiler';
+
+const compiler = createIncrementalCompiler(128);
+const result = compiler.compile(source, fileId, { devSourceLoc: true });
+const { hits, misses, size } = compiler.stats;
+compiler.invalidate(fileId);
+compiler.clear();
+```
+
+The session retains the latest result for each module ID, up to 128 by default, evicting the least recently used entry. It compares source, flags and snapshots of imported constants, including unresolved imports. Return plain static records from `resolveImportedConsts`. Hits return independent maps, rules and metadata. The cache works at module granularity. A change recompiles the affected module. Each entry has a standalone stylesheet. Production builds with a shared minified sheet continue to use `compileKanso` directly to preserve class order and CSS deltas.
+
+`ROUNDS=30 pnpm bench:incremental ../baseline` compares two built trees using the same example files. The browser compiler runs in Node for timing. The Vite batch changes one module and calls the serve plugin transform on the whole corpus. This measures transform work, excluding server, network and browser reload time. The SSR cases render 500 small pages synchronously or release 32 suspended renders together. For browser behavior, `pnpm test:browser --project=firefox` uses a worker-local application directory that is removed on teardown.
+
+For a longer tail-latency check, `SSR_ONLY=1 ROUNDS=500 pnpm bench:incremental ../baseline` runs the same correctness checks and times only the two SSR batches. The JSON includes all timed samples in execution order.

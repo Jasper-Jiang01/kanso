@@ -16,7 +16,8 @@
     "bench": "node scripts/benchmark.mjs",
     "bench:list": "node scripts/benchmark-list.mjs",
     "test:browser": "playwright test",
-    "bench:compiler": "node scripts/benchmark-compiler.mjs"
+    "bench:compiler": "node scripts/benchmark-compiler.mjs",
+    "bench:incremental": "node scripts/benchmark-incremental.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",

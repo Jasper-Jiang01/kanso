@@ -1,3 +1,4 @@
+import { mergeLiterals, planWalks, type TemplatePool } from './optimize.js';
 import MagicString from 'magic-string';
 import { planTemplate } from './template.js';
 import type { Binding, Branch, ControlFlow, Edit, Expression, Fragment, TemplatePlan } from './ir.js';
@@ -7,7 +8,7 @@ export interface EmitContext {
   fresh: (base: string) => string;
   helperImports: Set<string>;
   coreHelperImports: Set<string>;
-  templates: string[];
+  templates: TemplatePool;
   stats: CompileStats;
   needsReader: boolean;
 }
@@ -25,6 +26,7 @@ export function emitEdits(writer: MagicString, edits: Edit[], ctx: EmitContext):
     let code: string;
     switch (replacement.kind) {
       case 'element':
+        if (ctx.templates.enabled) mergeLiterals(replacement);
         code = emitTemplate(planTemplate(replacement), ctx);
         break;
       case 'keyframes':
@@ -135,10 +137,9 @@ function emitBinding(b: Binding, t: string, ctx: EmitContext): string {
 
 function emitTemplate(plan: TemplatePlan, ctx: EmitContext): string {
   function register(): string {
-    const id = ctx.fresh(`_t${ctx.templates.length}`);
-    ctx.templates.push(plan.html);
+    const id = ctx.fresh(`_t${ctx.templates.register(plan.html)}`);
     ctx.helperImports.add('_tpl');
-    ctx.stats.templatesExtracted++;
+    ctx.stats.templatesExtracted = ctx.templates.html.length;
     ctx.stats.staticNodesEvaporated += plan.nodes;
     ctx.stats.dynamicSlotsBound += plan.bindings.length;
     return `${id}()`;
@@ -163,14 +164,16 @@ function emitTemplate(plan: TemplatePlan, ctx: EmitContext): string {
         ctx.helperImports.add('_walk');
         target = ctx.fresh(`_n${paths.size}`);
         paths.set(key, target);
-        declarations.push(`${target} = ${ctx.fresh('_walk')}(${root}, [${key}])`);
       }
     }
     const group = binding.kind === 'mount' ? mounts : effects;
     group.push(emitBinding(binding, target, ctx));
   }
   // Children are emitted first, keeping template IDs stable.
-  declarations.unshift(`${root} = ${register()}`);
+  declarations.push(`${root} = ${register()}`);
+  for (const { target, from, suffix } of planWalks(paths, root, ctx.templates.enabled)) {
+    declarations.push(`${target} = ${ctx.fresh('_walk')}(${from}, [${suffix}])`);
+  }
   const lines = [`const ${declarations.join(', ')};`, ...mounts, ...effects, `return ${root};`];
   return `(() => { ${lines.join(' ')} })()`;
 }
@@ -193,7 +196,7 @@ export function emitHeader(writer: MagicString, offset: number, emit: EmitContex
   const reader = emit.needsReader
     ? `\nconst ${fresh('_read')} = get => () => { const v = get(); return typeof v === "function" ? v() : v; };`
     : '';
-  const tplDecls = templates
+  const tplDecls = templates.html
     .map((html, i) => `const ${fresh('_t' + i)} = ${fresh('_tpl')}(${JSON.stringify(html)});`)
     .join('\n');
 

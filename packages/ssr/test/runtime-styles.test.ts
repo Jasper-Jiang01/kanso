@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Column, Match, Text, model, mount } from '@kanso/core';
 import { AsyncBoundary, renderSSR, renderSSRAsync, renderToStream, renderToStreamAsync } from '../src/index';
 
@@ -57,4 +57,16 @@ describe('request-local runtime CSS', () => {
     expect(chunks.match(/opacity:0.7/g)).toHaveLength(1);
     expect(chunks.indexOf('opacity:0.7')).toBeLessThan(chunks.indexOf('<template'));
   });
+});
+
+it('does not read or overwrite client storage from a server-owned model', () => {
+  const key = 'kanso-ssr-isolation';
+  const storage = { getItem: vi.fn(() => '{"id":"client"}'), setItem: vi.fn() };
+  vi.stubGlobal('localStorage', storage);
+  try {
+    const { html } = renderSSR(() => Text(model({ id: 'server' }).persist(key).id));
+    expect(html).toContain('server');
+    expect(storage.getItem).not.toHaveBeenCalled();
+    expect(storage.setItem).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
 });

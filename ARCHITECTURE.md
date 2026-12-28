@@ -92,7 +92,7 @@ Key compiler invariants battle-tested across real applications:
 ### Pillar IV — Non-Destructive In-Place Edge SSR & 100k Virtualization
 
 1. **Zero-Dependency Server DOM (`@kanso/ssr`)**:
-   - Evaluates identical AOT-compiled `_tpl` views and uncompiled `ViewBuilder` trees on Node.js / Cloudflare Workers / Edge runtimes using a ~250-line minimal server DOM (`SSRDocument`) and `AsyncLocalStorage` concurrency isolation (`renderSSRAsync`) — achieving **~80,000 pages/sec** with zero `jsdom` dependency.
+   - The request owner supplies a minimal document and a local queue to AOT and builder views. Subscribers schedule through their own owner even when an external task changes a signal. A response shares its document, ID counters and emitted style keys across stream chunks. A chunk with pending boundaries keeps its owner until stream completion, timeout, cancellation or failure. Mutable application models must be scoped by the caller.
    - **In-Place Slot Hydration (`hydrate` / `hydrateIslands`)**: Advances a non-destructive hydration cursor (`hCur`) over existing server-rendered DOM nodes instead of wiping `innerHTML`, preserving element references, active input focus, and replaying capture-phase user clicks recorded prior to bundle execution.
 2. **Constant-Memory Virtualization (`VirtualList`) & LIS Keyed Lists (`List` / `For`)**:
    - `List` reconciles keyed arrays using Longest Increasing Subsequence (LIS) to perform the minimum possible `insertBefore` moves on structural updates. With a model-backed list, the list effect tracks length, indices, and the properties used by the key function. Each row tracks the fields read by its bindings. Editing an unrelated field leaves the list effect idle.

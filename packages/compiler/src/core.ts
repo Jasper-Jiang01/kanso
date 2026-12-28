@@ -1,3 +1,4 @@
+import { TemplatePool } from './optimize.js';
 import { emitEdits, emitHeader, type EmitContext } from './codegen.js';
 import type { Expression, Key, Edit, Fragment } from './ir.js';
 import { analyzeBindings, isFnExpr, unwrapTsExpr, type AstNode } from './bindings.js';
@@ -82,6 +83,8 @@ export function extractModuleConstantsCore(
 }
 
 export interface CompileOptions {
+  /** Disable optional IR passes for differential testing. */
+  optimize?: boolean;
   devSourceLoc?: boolean;
   resolveImportedConsts?: (
     importSource: string,
@@ -194,7 +197,7 @@ export function compileKansoCore(
   const ms = new MagicString(code);
   const helperImports = new Set<string>();
   const coreHelperImports = new Set<string>();
-  const templates: string[] = [];
+  const templates = new TemplatePool(options?.optimize !== false);
   const warnings: CompileWarning[] = [];
   const seenWarnings = new Set<string>();
   const stats: CompileStats = { ...emptyStats };
@@ -442,7 +445,7 @@ export function compileKansoCore(
 
   if (
     !emit.needsReader &&
-    templates.length === 0 &&
+    templates.html.length === 0 &&
     helperImports.size === 0 &&
     coreHelperImports.size === 0 &&
     localSheet.sizeCount === prevRuleCount

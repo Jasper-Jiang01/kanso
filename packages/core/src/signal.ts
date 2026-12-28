@@ -41,7 +41,12 @@ interface EffectNode extends Subscriber {
   z: boolean;
 }
 
+export interface RenderHost extends Pick<typeof globalThis, 'document' | 'Node' | 'HTMLElement' | 'DocumentFragment'> {
+  schedule(run: () => void): void;
+}
+
 export interface Owner {
+  host?: RenderHost;
   p: Owner | null;
   ch: Set<Owner> | null;
   c: Cleanup[] | null;
@@ -63,10 +68,13 @@ export const createChildOwner = (
   p: Owner | null = activeOwner,
   eh: ErrorHandler | null = null
 ): Owner => {
-  const o: Owner = { p, ch: null, c: null, ef: null, eh, z: false };
+  const o: Owner = { host: p?.host, p, ch: null, c: null, ef: null, eh, z: false };
   if (p) (p.ch ??= new Set()).add(o);
   return o;
 };
+
+// Resolved by effect ownership, independent of the task that triggered a write.
+export const _host = () => activeOwner?.host ?? globalThis;
 
 export const getOwner = (): Owner | null => activeOwner;
 
@@ -102,7 +110,8 @@ export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
 }
 
 export function createRoot<T>(fn: (dispose: () => void) => T): T {
-  const o = createChildOwner(null);
+  // A nested SSR root must stay inside the lifetime of its request.
+  const o = createChildOwner(activeOwner?.host ? activeOwner : null);
   return runWithOwner(o, () => fn(() => disposeOwner(o)));
 }
 
@@ -174,6 +183,7 @@ function markSub(sub: Subscriber, st: number): void {
   if (sub.k === 1) {
     const e = sub as EffectNode;
     if (!e.z) {
+      if (e.o?.host) return e.o.host.schedule(() => runEffect(e));
       effectQueue.push(e);
       if (!fState && !batchDepth) {
         fState = 1;

@@ -247,7 +247,7 @@ flowchart LR
 * **DevTools `Alt+Click` 视觉元素源码溯源**：按住 `Alt` 点击页面任意 DOM 元素（或开启 `🎯 拾取`），即可直接定位到生成该元素的 `.ts` 源码文件与行号（`data-k-loc`）。
 
 ### 4. 零外部依赖乱序流式 Edge SSR 与原地无损水合（`@kanso/ssr`）
-* 无需 `jsdom`/`happy-dom`，在 Node.js 或边缘 Worker 中达 **~80,000 页/秒** 渲染吞吐，支持 `AsyncLocalStorage` 并发隔离（`renderSSRAsync`）以及 **乱序异步流式传输（`AsyncBoundary` + `renderToStreamAsync`）**——首字节秒出静态骨架，慢接口不阻塞快接口优先推送上屏。
+* 每个 SSR 请求独享文档、响应式队列和主题。`renderSSRAsync` 和 `renderToStreamAsync` 无需安装全局 DOM。自定义节点可使用 `RawHTML(doc => doc.createTextNode('hello'))`，可变模型需按请求创建。`AsyncBoundary` 支持按完成顺序推送分块。
 * **原地无损岛屿水合（`Island` / `hydrateIslands`）**：客户端水合不清空、不重建服务端 DOM 节点，保留输入框焦点并自动重放脚本加载前的首次点击事件。
 
 ---
@@ -352,11 +352,17 @@ pnpm --filter @kanso/flowboard dev # 启动「简流 FlowBoard」敏捷协同工
 pnpm --filter @kanso/taobao dev    # 启动「淘宝商城」完整实战还原案例 (http://localhost:5188)
 pnpm dev                           # 启动 VDOM vs Kanso 同屏竞技场与 10 万行虚拟列表工作台
 
+pnpm build                         # 构建工作区包和示例
 pnpm test                          # 运行全部单元、编译器、UI 组件、路由、SSR、HMR 测试套件
 pnpm size                          # 测量并校验 < 3 KB 核心运行时体积红线
 pnpm bench                         # 运行可复现架构性能压测
 pnpm bench:list                    # 记录字段修改耗时、键函数调用、绑定执行和 DOM 写入次数
+pnpm bench:incremental ../baseline # 与已构建的基线对比编译、Vite 和 SSR 耗时
+pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm test:browser                  # 在三个真实浏览器中执行回归测试
 ```
+
+[编译器流水线](packages/compiler/IR.md) 说明了 IR 优化、增量编译接口和缓存失效规则。
 
 ---
 

@@ -1,5 +1,5 @@
 import { injectRuntimeRule } from './runtime-css.js';
-import { createEffect } from './signal.js';
+import { _host, createEffect } from './signal.js';
 import {
   List,
   Match,
@@ -634,6 +634,7 @@ export class ViewBuilder implements RenderableObject {
 
   // Uncompiled runtime fallback DOM creation (supports in-place SSR DOM adoption!)
   [RENDER_SYMBOL](): Node {
+    const { document, HTMLElement, Node } = _host();
     const candidate = _getH();
     const adopting =
       candidate instanceof HTMLElement && candidate.tagName.toLowerCase() === this._tag;
@@ -1249,7 +1250,7 @@ function isLayoutOpts(v: unknown): v is LayoutOptions {
     typeof v === 'object' &&
     v !== null &&
     !(RENDER_SYMBOL in v) &&
-    !(v instanceof Node) &&
+    !(_host().Node && v instanceof _host().Node) &&
     !Array.isArray(v)
   );
 }

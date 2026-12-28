@@ -1,3 +1,5 @@
+import { compileKanso } from './lower.js';
+import { incremental } from './incremental.js';
 export {
   compileKanso,
   extractModuleConstants,
@@ -15,3 +17,6 @@ export {
   type StateStyleSpec,
   type ResponsiveSpec,
 } from './css.js';
+
+export type { IncrementalOptions } from './incremental.js';
+export const createIncrementalCompiler = (capacity?: number) => incremental(compileKanso, capacity);
