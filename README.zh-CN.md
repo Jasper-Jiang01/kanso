@@ -10,7 +10,7 @@
 ![Zero JSX](https://img.shields.io/badge/代码风格-Python%20说话式纯%20TS-3b82f6)
 [![License: MIT](https://img.shields.io/badge/开源协议-MIT-f59e0b.svg)](./LICENSE)
 
-[English](./README.md) · **简体中文** · [在线实时编译演练场](https://jasper-jiang01.github.io/kanso/) · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
+[English](./README.md) · **简体中文** · [语法教学公开课](./docs/SYNTAX_GUIDE.md) · [在线实时编译演练场](https://jasper-jiang01.github.io/kanso/) · [架构设计白皮书](./ARCHITECTURE.md) · [AI 零幻觉规范 (`llms.txt`)](./llms.txt)
 
 </div>
 
@@ -234,7 +234,7 @@ flowchart LR
 ### 1. Python 式的“说话式”纯 TS 表达（Zero JSX · Zero CSS Files）
 * **说人话，不说标签与配置黑话**：用 `When(条件, 界面, 否则?)`、`For(列表, item => ...)`、`Row(左, Spacer(), 右)`、`.between()`、`.middle()`、`.card()`、`.pill()`、`.muted()`、`.strike()`、`.autofocus()`、`.draggable()`、`.onDrop()` 直接描述意图，编译期 100% 静态蒸发为零额外体积。
 * **编译期自动响应式兜底**：`Text(m.count)`、`.bg(m.active ? '#ff5000' : 'transparent')`、`For` 内部的 `item.title` 在编译期自动包裹为信号订阅，**无需手写满屏 `() =>` 与 `item()` 空括号**。
-* **伪类、暗黑主题、容器查询、关键帧动画与短哈希压缩**：`.hover({...})`、`.dark({...})`、`.sm()/.md()/.lg()`、`.container()` + `.cq(480, {...})`、纯 TS `keyframes()` + `.animate()` 与强类型 `.css({...})` 在构建期自动提取为去重原子 CSS（生产构建自动压缩为 `_k0, _k1` 极短哈希类名）；模块内无参纯子视图自动内联融合进父级 `<template>`。
+* **伪类、父子联动悬停、容器查询、响应式 `Picture` 与跨模块常量折叠**：`.hover({...})`、`.group()` + `.groupHover({...})`、`.dark({...})`、`.sm()/.md()/.lg()`、`.container()` + `.cq(480, {...})`、纯 TS `keyframes()` + `.animate()`、响应式艺术指导 `Picture(src, { mobile, avif, webp })`、一等公民矢量 `Svg()` 与强类型 `.css({...})` 在构建期自动提取为去重原子 CSS（生产构建自动压缩为 `_k0, _k1` 极短哈希类名）；模块内无参纯子视图及跨文件导入的静态常量字典（如 `Svg(VIVO_SVGS.logo)`）在编译期直接折叠进 `<template>`，零动态绑定开销。
 
 ### 2. 状态图优先，视图只是无状态一次性投影（State-Graph First）
 * **扁平 `model({...})` + 惰性深层变更代理 + 说话式校验**：不仅顶层字段是信号，嵌套对象与数组同样支持 Python 式直接变更（`this.items.push(...)`、`this.items[0].done = true` 直接触发 $O(1)$ 局部更新，告别 `.map()` 浅拷贝心智负担）；内置 `.validate({ field: fn })` 响应式表单校验（`errors / isValid / errorOf / touch`）、带 `AbortSignal` 自动取消旧请求的 `.resource()` 异步状态机与 `.persist()` 本地持久化。
@@ -273,6 +273,13 @@ pnpm --filter @kanso/flowboard dev
 
 ```bash
 pnpm --filter @kanso/taobao dev
+```
+
+### 3. vivo 商业官网 1:1 还原（`examples/vivo`）—— 旗舰品牌门户全量实测
+1:1 像素与交互还原 `vivo.com.cn`：涵盖吸顶透明/毛玻璃导航切换、五大系列 40 款机型双层正背面悬浮大菜单与分页轮播、全局即时搜索抽屉、基于 `Picture()` 的桌面/移动自适应错落瀑布流、`.groupHover()` 父子联动缩放与胶囊按钮变色、社媒二维码浮层与加购闭环——**整站含 40 款商品数据与 Kanso 运行时总包体仅约 `22 KB` JS + `3.5 KB` 原子 CSS（gzip）**。
+
+```bash
+pnpm dev:vivo
 ```
 
 ---
@@ -340,6 +347,7 @@ cd kanso
 pnpm install
 
 pnpm dev:playground                # 启动三栏实时 AOT 编译演练场 (http://localhost:5195)
+pnpm dev:vivo                      # 启动「vivo 官网」1:1 商业门户实战案例 (http://localhost:5198)
 pnpm --filter @kanso/flowboard dev # 启动「简流 FlowBoard」敏捷协同工作台 (http://localhost:5190)
 pnpm --filter @kanso/taobao dev    # 启动「淘宝商城」完整实战还原案例 (http://localhost:5188)
 pnpm dev                           # 启动 VDOM vs Kanso 同屏竞技场与 10 万行虚拟列表工作台

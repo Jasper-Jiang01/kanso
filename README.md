@@ -10,7 +10,7 @@
 ![Zero JSX](https://img.shields.io/badge/syntax-100%25%20Pure%20TypeScript-3b82f6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](./LICENSE)
 
-**English** · [简体中文](./README.zh-CN.md) · [Live Playground](https://jasper-jiang01.github.io/kanso/) · [Architecture Whitepaper](./ARCHITECTURE.md) · [AI Spec (`llms.txt`)](./llms.txt)
+**English** · [简体中文](./README.zh-CN.md) · [Syntax Tutorial (中文)](./docs/SYNTAX_GUIDE.md) · [Live Playground](https://jasper-jiang01.github.io/kanso/) · [Architecture Whitepaper](./ARCHITECTURE.md) · [AI Spec (`llms.txt`)](./llms.txt)
 
 </div>
 
@@ -233,8 +233,8 @@ flowchart LR
 ### 1. Pythonic "Conversational" TypeScript (Zero JSX, Zero CSS Files)
 * **Reads Like Spoken Language**: Write `When(item.vip, Badge('VIP'))`, `For(m.items, item => ...)`, `Row(Left, Spacer(), Right)`, `.between()`, `.card()`, `.pill()`, `.muted()`, `.strike()`, `.autofocus()`, `.draggable()`, `.onDrop(...)` instead of angle-bracket tag soup and CSS class juggling.
 * **Compile-Time Auto-Reactivity**: Dynamic slots (`Text(m.count)`, `.bg(m.active ? '#6366f1' : 'transparent')`, `item.title` inside `For`) are automatically wrapped into $O(1)$ Signal getters at compile time — no manual `() =>` ceremony.
-* **Zero-Runtime Pseudo, Responsive, Container Queries & Keyframes**: `.hover({...})`, `.dark({...})`, `.sm()/.md()/.lg()`, `.container()` + `.cq(480, {...})`, pure-TS `keyframes()` + `.animate()`, and type-safe `.css({...})` evaporate directly into deduplicated atomic CSS rules (minified to compact `_k0`, `_k1` hashes in production builds).
-* **0-Arg Sub-View `<template>` Fusion**: Pure 0-arg helper views (`const BrandHeader = () => Row(...)`) are statically fused directly into their parent's `<template>` HTML string at compile time with zero runtime wrapper overhead.
+* **Zero-Runtime Pseudo, Group-Hover, Responsive, Container Queries & Keyframes**: `.hover({...})`, `.group()` + `.groupHover({...})`, `.dark({...})`, `.sm()/.md()/.lg()`, `.container()` + `.cq(480, {...})`, pure-TS `keyframes()` + `.animate()`, responsive art-direction `Picture(src, { mobile, avif, webp })`, inline `Svg()`, and type-safe `.css({...})` evaporate directly into deduplicated atomic CSS rules (minified to compact `_k0`, `_k1` hashes in production builds).
+* **0-Arg Sub-View `<template>` Fusion & Cross-Module Constant Folding**: Pure 0-arg helper views (`const BrandHeader = () => Row(...)`) and imported immutable constants (`Svg(ICONS.logo)`, `Picture(HERO.desktop, { mobile: HERO.mobile })`) are statically folded directly into `<template>` HTML strings at compile time with zero dynamic slot bindings.
 
 ### 2. State-Graph First, View-as-Projection (Zero Hooks, Zero `<Provider>` Hell)
 * **Flat Python-Style `model({...})` with Lazy Deep Proxy & Validation**: Plain properties and nested objects/arrays become lazy leaf Signals (`this.items.push(...)` and `this.items[0].done = true` work directly in $O(1)$ without shallow-copy boilerplate!); native `get` getters become lazy memoized Push-Pull derivations; `.validate({ field: (v) => ... })` attaches reactive form validation (`errors`, `isValid`, `errorOf`, `touch`); `.resource()` manages async fetching with automatic `AbortSignal` cancellation; `.persist('key')` syncs with `localStorage`.
@@ -273,6 +273,13 @@ Full e-commerce storefront featuring an `AbortSignal` race-protected category/se
 
 ```bash
 pnpm --filter @kanso/taobao dev
+```
+
+### 3. vivo Official Portal (`examples/vivo`) — 1:1 Commercial Brand Flagship
+Pixel-and-interaction 1:1 recreation of `vivo.com.cn` featuring sticky translucent/solid header transitions, 5-series 40-product dual-layer hover mega-menu with pagination, live instant search drawer, responsive art-directed `Picture()` staggered masonry, parent-to-child `.groupHover()` card zoom + capsule fill animations, QR popovers, and quick-buy cart flow — **entire site + Kanso runtime ships in ~`22 KB` gzipped JS + `3.5 KB` gzipped atomic CSS**.
+
+```bash
+pnpm dev:vivo
 ```
 
 ---
@@ -340,6 +347,7 @@ cd kanso
 pnpm install
 
 pnpm dev:playground                # Launch 3-Pane Live AOT Compiler Playground (http://localhost:5195)
+pnpm dev:vivo                      # Launch 1:1 vivo.com.cn Commercial Flagship Portal (http://localhost:5198)
 pnpm --filter @kanso/flowboard dev # Launch FlowBoard Agile SaaS Workspace (http://localhost:5190)
 pnpm --filter @kanso/taobao dev    # Launch Taobao Storefront Showcase (http://localhost:5188)
 pnpm dev                           # Launch VDOM vs Kanso Arena & 100k VirtualList Workbench
