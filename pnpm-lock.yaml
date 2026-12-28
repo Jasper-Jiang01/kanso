@@ -46,6 +46,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/vite-plugin
 
+  examples/taobao:
+    dependencies:
+      '@kanso/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@kanso/devtools':
+        specifier: workspace:*
+        version: link:../../packages/devtools
+    devDependencies:
+      '@kanso/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+
   packages/compiler:
     dependencies:
       magic-string:

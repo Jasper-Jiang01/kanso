@@ -75,7 +75,10 @@ const bind = (g: () => unknown, fn: (v: unknown) => void): void => {
 };
 
 export const _text = (n: Text, g: () => unknown): void =>
-  bind(g, (v) => (n.data = v == null || v === false ? '' : String(v)));
+  bind(g, (raw) => {
+    const v = typeof raw === 'function' ? (raw as () => unknown)() : raw;
+    n.data = v == null || v === false ? '' : String(v);
+  });
 
 export const _attr = (el: Element, k: string, g: () => unknown): void =>
   bind(g, (v) => {

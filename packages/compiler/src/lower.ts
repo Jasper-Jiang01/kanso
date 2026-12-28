@@ -381,7 +381,9 @@ function lowerElement(
           const anchorPath = [...path, childIndex];
           childIndex++;
           ctx.helperImports.add('_mount');
-          const exprSrc = ctx.rewriteNestedExpr(child);
+          // Unwrap SpreadElement (`...items.map(...)`) to pass the array as single Renderable[] arg to _mount!
+          const targetExpr = child.type === 'SpreadElement' && child.argument ? child.argument : child;
+          const exprSrc = ctx.rewriteNestedExpr(targetExpr);
           bindings.push({
             path: anchorPath,
             code: (t) => `_mount(${t}, ${exprSrc});`,
@@ -507,13 +509,20 @@ function lowerElement(
       }
       continue;
     }
-    if ((step.name === 'value' || step.name === 'disabled' || step.name === 'checked') && a0) {
+    if (
+      (step.name === 'value' ||
+        step.name === 'disabled' ||
+        step.name === 'checked' ||
+        step.name === 'alt' ||
+        step.name === 'placeholder') &&
+      a0
+    ) {
       const lit = getStaticLiteral(a0);
       if (lit.ok) {
         if (step.name === 'disabled' || step.name === 'checked') {
           if (lit.value) attrs.set(step.name, '');
         } else {
-          attrs.set('value', String(lit.value));
+          attrs.set(step.name, String(lit.value));
         }
       } else {
         warnUnwrappedRead(ctx, a0, `.${step.name}(...)`);
@@ -625,6 +634,32 @@ function lowerElement(
         break;
       case 'scrollY':
         classes.add(ctx.sheet.addStatic('_ovy'));
+        break;
+      case 'overflowHidden':
+        classes.add(ctx.sheet.addStatic('_ovh'));
+        break;
+      case 'pointer':
+        if (!a0 || (lit.ok && lit.value)) classes.add(ctx.sheet.addStatic('_ptr'));
+        break;
+      case 'shrink': {
+        const val = a0 ? (lit.ok ? Number(lit.value) : null) : 0;
+        if (val === null) return null;
+        classes.add(ctx.sheet.shrink(val));
+        break;
+      }
+      case 'clamp':
+        if (!lit.ok) return null;
+        classes.add(ctx.sheet.clamp(Number(lit.value)));
+        break;
+      case 'sticky': {
+        const topVal = a0 ? (lit.ok ? (lit.value as number | string) : null) : 0;
+        if (topVal === null) return null;
+        classes.add(ctx.sheet.sticky(topVal));
+        break;
+      }
+      case 'shadow':
+        if (!lit.ok) return null;
+        classes.add(ctx.sheet.shadow(String(lit.value)));
         break;
       case 'size':
         if (!lit.ok) return null;
@@ -743,9 +778,23 @@ function emitLoweredCall(res: ElementBuildResult, ctx: LowerCtx): string {
   const needsWalk = res.bindings.some((b) => b.path.length > 0);
   if (needsWalk) ctx.helperImports.add('_walk');
 
-  const lines = [`const _r = ${tplId}();`];
+  // Pre-resolve and deduplicate all _walk() node pointers BEFORE any _mount() mutates childNodes!
+  const pathVars = new Map<string, string>();
+  const decls: string[] = [`_r = ${tplId}()`];
   for (const b of res.bindings) {
-    const target = b.path.length === 0 ? '_r' : `_walk(_r, [${b.path.join(',')}])`;
+    if (b.path.length > 0) {
+      const key = b.path.join(',');
+      if (!pathVars.has(key)) {
+        const vName = `_n${pathVars.size}`;
+        pathVars.set(key, vName);
+        decls.push(`${vName} = _walk(_r, [${key}])`);
+      }
+    }
+  }
+
+  const lines = [`const ${decls.join(', ')};`];
+  for (const b of res.bindings) {
+    const target = b.path.length === 0 ? '_r' : pathVars.get(b.path.join(','))!;
     lines.push(b.code(target));
   }
   lines.push('return _r;');
@@ -839,7 +888,7 @@ export function compileKanso(
     const subMs = new MagicString(code.slice(exprNode.start, exprNode.end));
     const offset = exprNode.start;
 
-    const visitSub = (n: AstNode | null | undefined) => {
+    const visitSub = (n: AstNode | AstNode[] | null | undefined) => {
       if (!n || typeof n !== 'object') return;
       if (Array.isArray(n)) {
         for (const item of n) visitSub(item);
@@ -849,6 +898,14 @@ export function compileKanso(
         const res = lowerElement(n, [], subCtx);
         if (res) {
           subMs.overwrite(n.start - offset, n.end - offset, emitLoweredCall(res, subCtx));
+          return;
+        }
+        // If `n` is a ViewBuilder chain that bailed out to runtime fallback,
+        // NEVER lower a partial prefix of `n.callee` (which would return a DOM Node and break outer chained calls)!
+        const bailedChain = unwrapChain(n, primAliases);
+        if (bailedChain) {
+          visitSub(bailedChain.rootArgs);
+          for (const st of bailedChain.steps) visitSub(st.args);
           return;
         }
       }
@@ -887,7 +944,7 @@ export function compileKanso(
     rewriteNestedExpr,
   };
 
-  const visitTop = (n: AstNode | null | undefined) => {
+  const visitTop = (n: AstNode | AstNode[] | null | undefined) => {
     if (!n || typeof n !== 'object') return;
     if (Array.isArray(n)) {
       for (const item of n) visitTop(item);
@@ -897,6 +954,12 @@ export function compileKanso(
       const res = lowerElement(n, [], ctx);
       if (res) {
         ms.overwrite(n.start, n.end, emitLoweredCall(res, ctx));
+        return;
+      }
+      const bailedChain = unwrapChain(n, primAliases);
+      if (bailedChain) {
+        visitTop(bailedChain.rootArgs);
+        for (const st of bailedChain.steps) visitTop(st.args);
         return;
       }
     }

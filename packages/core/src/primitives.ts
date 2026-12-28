@@ -137,6 +137,30 @@ export class ViewBuilder implements RenderableObject {
     this._mods.push({ kind: 'grow', val: v });
     return this;
   }
+  shrink(v = 0): this {
+    this._mods.push({ kind: 'shrink', val: v });
+    return this;
+  }
+  pointer(v = true): this {
+    this._mods.push({ kind: 'pointer', val: v });
+    return this;
+  }
+  clamp(lines: number): this {
+    this._mods.push({ kind: 'clamp', val: lines });
+    return this;
+  }
+  sticky(top: number | string = 0): this {
+    this._mods.push({ kind: 'sticky', val: top });
+    return this;
+  }
+  shadow(v: string): this {
+    this._mods.push({ kind: 'shadow', val: v });
+    return this;
+  }
+  overflowHidden(): this {
+    this._mods.push({ kind: 'overflowHidden', val: true });
+    return this;
+  }
   align(v: AlignToken): this {
     this._mods.push({ kind: 'align', val: v });
     return this;
@@ -385,6 +409,29 @@ export class ViewBuilder implements RenderableObject {
           break;
         case 'grow':
           if (v) el.classList.add('k-grow');
+          break;
+        case 'shrink':
+          el.style.flexShrink = String(v);
+          break;
+        case 'pointer':
+          if (v) el.style.cursor = 'pointer';
+          break;
+        case 'clamp':
+          el.style.display = '-webkit-box';
+          el.style.webkitLineClamp = String(v);
+          (el.style as unknown as Record<string, string>).webkitBoxOrient = 'vertical';
+          el.style.overflow = 'hidden';
+          break;
+        case 'sticky':
+          el.style.position = 'sticky';
+          el.style.top = toCssSize(v as number | string);
+          el.style.zIndex = '40';
+          break;
+        case 'shadow':
+          el.style.boxShadow = v as string;
+          break;
+        case 'overflowHidden':
+          el.style.overflow = 'hidden';
           break;
         case 'align':
           el.classList.add(`k-al-${v as string}`);

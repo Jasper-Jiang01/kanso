@@ -75,9 +75,17 @@ function toCssSize(v: number | string): string {
   return typeof v === 'number' ? `${v}px` : v;
 }
 
+const BASE_PRIMITIVE_CLASSES = new Set([
+  '_col', '_row', '_stack', '_grid', '_box', '_text', '_badge', '_btn',
+  '_input', '_textarea', '_select', '_checkbox', '_label', '_hr', '_img',
+]);
+
 export function formatAtomicRule(cls: string, body: string): string {
-  if (body.startsWith('@media') || body.startsWith('.')) {
+  if (body.startsWith('@media') || body.startsWith('.') || body.startsWith(':where(')) {
     return `${body}\n`;
+  }
+  if (BASE_PRIMITIVE_CLASSES.has(cls)) {
+    return `:where(.${cls}){${body}}\n`;
   }
   return `.${cls}{${body}}\n`;
 }
@@ -135,6 +143,8 @@ const STATIC_RULES: Record<string, string> = {
   _rf: 'border-radius:999px',
   _mxa: 'margin-left:auto;margin-right:auto',
   _ovy: 'overflow-y:auto',
+  _ovh: 'overflow:hidden',
+  _ptr: 'cursor:pointer;user-select:none',
   _tnum: 'font-variant-numeric:tabular-nums',
 };
 
@@ -213,6 +223,22 @@ export class AtomicCssSheet {
   }
   opacity(v: number): string {
     return this.addRaw(`_op_${sanitizeToken(String(v))}`, `opacity:${v}`);
+  }
+  shrink(v: number): string {
+    return this.addRaw(`_sh_${sanitizeToken(String(v))}`, `flex-shrink:${v}`);
+  }
+  clamp(lines: number): string {
+    return this.addRaw(
+      `_cl_${lines}`,
+      `display:-webkit-box;-webkit-line-clamp:${lines};-webkit-box-orient:vertical;overflow:hidden`
+    );
+  }
+  sticky(top: number | string): string {
+    const s = toCssSize(top);
+    return this.addRaw(`_stk_${sanitizeToken(s)}`, `position:sticky;top:${s};z-index:40`);
+  }
+  shadow(v: string): string {
+    return this.addRaw(`_sd_${sanitizeToken(v)}`, `box-shadow:${v}`);
   }
 
   pseudoState(pseudo: 'hover' | 'focus' | 'active', spec: StateStyleSpec): string[] {

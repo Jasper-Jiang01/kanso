@@ -149,4 +149,70 @@ export const FormView = view({} as any, (m: any) =>
     expect(res.warnings[0].message).toContain('m.unwrappedTitle');
     expect(res.warnings[0].line).toBe(13);
   });
+
+  it('handles SpreadElement (...arr.map) in .children(), dynamic .alt(), and preserves full chain on unknown modifier fallback', () => {
+    const source = `
+import { Row, Image, Text } from '@kanso/core';
+
+export const Gallery = (items: Array<{ src: string; title: string }>, dynPad: number) =>
+  Row({ gap: 8 }).children(
+    ...items.map((it) => Image(it.src).width(80).alt(it.title)),
+    Text('Fallback').pad(dynPad).bold()
+  );
+`;
+
+    const res = compileKanso(source, 'gallery.ts');
+    expect(res.transformed).toBe(true);
+    // SpreadElement argument unwrapped cleanly (no `_mount(t, ...items.map)`!)
+    expect(res.code).not.toContain(', ...items.map');
+    expect(res.code).toContain('_attr(');
+    // Fallback chain `Text('Fallback').pad(dynPad).bold()` kept intact without lowering partial prefix!
+    expect(res.code).toContain("Text('Fallback').pad(dynPad).bold()");
+  });
+
+  it('pre-resolves _walk pointers before _mount mutations so sibling slots never shift', () => {
+    const source = `
+import { Column, Text, Button } from '@kanso/core';
+
+export function makeComposite(subView: () => any, label: () => string, onTap: () => void) {
+  return Column().children(
+    subView(),
+    Text(label),
+    Button('Tap').onPress(onTap)
+  );
+}
+`;
+    const compiled = compileKanso(source, 'composite.ts');
+    expect(compiled.transformed).toBe(true);
+
+    const runnableSrc = compiled.code.replace(/import\s+[^;]+;/g, '');
+    const js = transformSync(runnableSrc, { loader: 'ts', format: 'esm' }).code;
+    const moduleBody =
+      js
+        .replace(/export\s+function\s+makeComposite/, 'function makeComposite')
+        .replace(/export\s*\{[^}]*\};?/g, '') + '\nreturn makeComposite;';
+
+    const helperNames = ['_tpl', '_walk', '_text', '_attr', '_class', '_className', '_style', '_on', '_mount'];
+    const makeComposite = new Function(
+      ...helperNames,
+      moduleBody
+    )(...helperNames.map((n) => (runtime as Record<string, unknown>)[n])) as Function;
+
+    let tapped = 0;
+    const root = document.createElement('div');
+    const dispose = runtime.mount(
+      () =>
+        makeComposite(
+          () => [document.createElement('header'), document.createElement('section')],
+          () => 'DynamicFooter',
+          () => tapped++
+        ),
+      root
+    );
+
+    expect(root.querySelector('p')?.textContent).toBe('DynamicFooter');
+    root.querySelector('button')?.click();
+    expect(tapped).toBe(1);
+    dispose();
+  });
 });

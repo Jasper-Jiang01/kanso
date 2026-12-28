@@ -6,6 +6,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm --filter @kanso/demo dev",
+    "dev:taobao": "pnpm --filter @kanso/taobao dev",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
     "size": "node scripts/measure-size.mjs",
