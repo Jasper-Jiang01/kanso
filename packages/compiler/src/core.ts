@@ -43,45 +43,6 @@ export type StaticConstValue =
   | boolean
   | { readonly [key: string]: StaticConstValue };
 
-export function extractModuleConstantsCore(
-  code: string,
-  id: string,
-  parseFn: AstParserFn
-): Record<string, StaticConstValue> {
-  const parsed = parseFn(id, code);
-  if (parsed.errors.length > 0) return {};
-  const program = parsed.program as AstNode;
-  const { mutated, shadowed } = analyzeBindings(program);
-  const localMap = new Map<string, StaticConstValue>();
-  const exported: Record<string, StaticConstValue> = {};
-
-  const { extractStaticConstNode } = createConstants(localMap, shadowed);
-  for (const stmt of program.body ?? []) {
-    const isExport = stmt.type === 'ExportNamedDeclaration';
-    const decl = isExport ? stmt.declaration : stmt;
-    if (decl?.type === 'VariableDeclaration' && decl.kind === 'const') {
-      for (const d of decl.declarations ?? []) {
-        if (d.id?.type === 'Identifier' && !mutated.has(d.id.name)) {
-          const val = extractStaticConstNode(d.init);
-          if (val !== undefined) {
-            localMap.set(d.id.name, val);
-            if (isExport) exported[d.id.name] = val;
-          }
-        }
-      }
-    } else if (isExport && !stmt.source && Array.isArray(stmt.specifiers)) {
-      for (const sp of stmt.specifiers) {
-        const localName = sp.local?.name ?? sp.local?.value;
-        const exportedName = sp.exported?.name ?? sp.exported?.value;
-        if (localName && exportedName && localMap.has(localName)) {
-          exported[exportedName] = localMap.get(localName)!;
-        }
-      }
-    }
-  }
-  return exported;
-}
-
 export interface CompileOptions {
   /** Disable optional IR passes for differential testing. */
   optimize?: boolean;
@@ -213,17 +174,21 @@ export function compileKansoCore(
 
   if (options?.resolveImportedConsts) {
     for (const stmt of programNode.body ?? []) {
-      if (stmt.type !== 'ImportDeclaration') continue;
+      if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') continue;
       const srcSpec = stmt.source?.value;
       if (typeof srcSpec !== 'string' || srcSpec === '@kanso/core' || srcSpec.startsWith('@kanso/')) {
         continue;
       }
-      const specs: AstNode[] = stmt.specifiers ?? [];
+      const specs: AstNode[] = (stmt.specifiers ?? []).filter((sp: AstNode) => sp.importKind !== 'type');
       if (specs.length === 0) continue;
       const importedConsts = options.resolveImportedConsts(srcSpec, id);
       if (!importedConsts) continue;
       for (const sp of specs) {
-        if (sp.type === 'ImportSpecifier') {
+        if (sp.type === 'ImportDefaultSpecifier') {
+          if (!mutated.has(sp.local.name) && Object.prototype.hasOwnProperty.call(importedConsts, 'default')) {
+            constMap.set(sp.local.name, importedConsts.default);
+          }
+        } else if (sp.type === 'ImportSpecifier') {
           const impName = sp.imported?.name ?? sp.imported?.value;
           const locName = sp.local?.name;
           if (
@@ -432,9 +397,10 @@ export function compileKansoCore(
           return;
         }
       }
-      for (const k of Object.keys(n)) {
+      if (n.type === 'Literal' || n.type === 'TemplateElement' || n.type === 'Identifier') return;
+      for (const k in n) {
         const child = n[k];
-        if (child && typeof child === 'object') visit(child);
+        if (child && typeof child === 'object' && Object.hasOwn(n, k)) visit(child);
       }
     }
     visit(root);

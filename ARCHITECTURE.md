@@ -12,7 +12,7 @@ Mainstream frameworks (React, Vue, Angular) differ in surface syntax yet share t
 | :--- | :--- | :--- |
 | **1. Hypertext Markup DSLs** (JSX / SFC HTML Templates + separate CSS files) | Closing-tag noise, context-switching across `.tsx` & `.css`, custom parsers, heavy IDE Language Servers (LSPs). | **100% Standard `.ts` Conversational Spatial Primitives** (`Column`, `Row`, `When`, `For`, `.between()`, `.card()`, `.strike()`). Native `tsc` works out of the box with zero custom LSP. |
 | **2. UI-Coupled Component State** (`useState` / `useEffect` inside re-running render functions) | Stale closures, dependency-array footguns, cascading re-renders, `<Context.Provider>` wrapper pyramids, untestable UI-locked logic. | **Detached Flat State-Graph (`model`) + Run-Once Views**: State, `get` derived signals, `AbortSignal` resources, and batched methods live outside DOM; views run **once** to wire signals to DOM slots. |
-| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees + 0-arg sub-views fuse into C++ `<template>.cloneNode(true)` + `_k0` short-hash atomic CSS; updates run in **$O(\Delta)$** inside a **`2.98 KB` gzip** runtime. |
+| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees + 0-arg sub-views fuse into C++ `<template>.cloneNode(true)` + `_k0` short-hash atomic CSS; updates run in **$O(\Delta)$** inside a **`2.93 KiB` gzip** runtime. |
 
 ---
 
@@ -106,11 +106,11 @@ Key compiler invariants battle-tested across real applications:
 
 | Package | Path | Description |
 | :--- | :--- | :--- |
-| `@kanso/core` | `packages/core` | Zero-alloc Push-Pull Signal kernel (`./runtime` **2.98 KB gzip**), Pythonic flat `model` with Deep Proxy & `.validate()`, spatial & conversational primitives, `.use()` DOM directive bridge, `keyframes()`/`.dark()`/`.cq()`, `VirtualList`, `Dialog`/`Popover` |
-| `@kanso/ui` | `packages/ui` | **4.72 KB gzip** official zero-dependency WAI-ARIA headless & spatial components (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick-tree variable-height `DynamicVirtualList`, `sparklineDirective`) |
+| `@kanso/core` | `packages/core` | Zero-alloc Push-Pull Signal kernel (`./runtime` **2.93 KiB gzip**), Pythonic flat `model` with Deep Proxy & `.validate()`, spatial & conversational primitives, `.use()` DOM directive bridge, `keyframes()`/`.dark()`/`.cq()`, `VirtualList`, `Dialog`/`Popover` |
+| `@kanso/ui` | `packages/ui` | **4.74 KiB gzip** official zero-dependency WAI-ARIA headless & spatial components (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick-tree variable-height `DynamicVirtualList`, `sparklineDirective`) |
 | `@kanso/compiler` | `packages/compiler` | Dual-target AOT static lowerer (Rust `oxc-parser` for Node/Vite + `sucrase`/`acorn` for `< 5 ms` Browser Playground), 0-arg sub-view `<template>` fusion, `_k0` CSS minifier & `data-k-loc` dev stamper |
 | `@kanso/vite-plugin` | `packages/vite-plugin` | Vite pre-transform plugin, incremental virtual CSS chunks, build telemetry (`virtual:kanso-stats`) & AST-exact state-preserving HMR |
-| `@kanso/router` | `packages/router` | **1.90 KB gzip** signal router with `:param` TS inference (`const Path`), `lazy` code-splitting, parallel `preload` & View Transitions |
+| `@kanso/router` | `packages/router` | **1.94 KiB gzip** signal router with `:param` TS inference (`const Path`), `lazy` code-splitting, parallel `preload` & View Transitions |
 | `@kanso/ssr` | `packages/ssr` | Zero-dep SSR (`renderToString`, concurrent `renderSSRAsync`, out-of-order `AsyncBoundary` / `renderToStreamAsync`) & non-destructive `Island` hydration |
 | `@kanso/devtools` | `packages/devtools` | **2.90 KB gzip** floating State-Graph HUD with `Alt+Click` visual element source inspector (`data-k-loc`) & Time-Travel rollback |
 | `@kanso/testing` | `packages/testing` | Headless `testModel` harness & zero-`act()` `mountTest` spatial DOM harness |

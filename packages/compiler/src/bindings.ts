@@ -48,9 +48,14 @@ function collectPatternBindings(pat: AstNode | null | undefined, out: Set<string
 // Resolve references after collecting declarations so that lexical shadowing
 // also applies before a declaration, without disabling lowering in other scopes.
 export function analyzeBindings(program: AstNode) {
-  interface Scope { parent?: Scope; names: Set<string> }
-  const root: Scope = { names: new Set() };
-  const references = new Map<AstNode, Scope>();
+  interface Scope { parent?: Scope; names: Set<string>; refs: AstNode[] }
+  const nested: Scope[] = [];
+  const root: Scope = { names: new Set(), refs: [] };
+  function enter(parent: Scope): Scope {
+    const scope = { parent, names: new Set<string>(), refs: [] };
+    nested.push(scope);
+    return scope;
+  }
   const writes: AstNode[] = [];
   const used = new Set<string>();
   const walk = (node: AstNode | AstNode[], scope: Scope, functionScope: Scope) => {
@@ -60,9 +65,13 @@ export function analyzeBindings(program: AstNode) {
     }
     if (node.type === 'Identifier') {
       used.add(node.name);
-      references.set(node, scope);
+      // Module references have no inner scope that could shadow them.
+      if (scope.parent) scope.refs.push(node);
+      if (!node.typeAnnotation && !node.decorators?.length) return;
     }
-    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression') {
+    if (node.type === 'Literal' || node.type === 'TemplateElement') return;
+    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression' ||
+        (node.type === 'UnaryExpression' && node.operator === 'delete')) {
       let target = unwrapTsExpr(node.left ?? node.argument);
       while (target?.type === 'MemberExpression') target = unwrapTsExpr(target.object);
       if (target?.type === 'Identifier') writes.push(target);
@@ -75,32 +84,51 @@ export function analyzeBindings(program: AstNode) {
       collectPatternBindings(node.id, scope.names);
     }
     if (isFnExpr(node) || node.type === 'FunctionDeclaration') {
-      scope = functionScope = { parent: scope, names: new Set() };
+      scope = functionScope = enter(scope);
       if (node.type === 'FunctionExpression') collectPatternBindings(node.id, scope.names);
       for (const param of node.params) collectPatternBindings(param, scope.names);
     } else if (['BlockStatement', 'CatchClause', 'ForStatement', 'ForInStatement',
                 'ForOfStatement', 'SwitchStatement', 'ClassExpression', 'StaticBlock'].includes(node.type)) {
-      scope = { parent: scope, names: new Set() };
+      scope = enter(scope);
       if (node.type === 'CatchClause') collectPatternBindings(node.param, scope.names);
       if (node.type === 'ClassExpression') collectPatternBindings(node.id, scope.names);
       if (node.type === 'StaticBlock') functionScope = scope;
     }
-    for (const child of Object.values(node)) {
-      if (child && typeof child === 'object') walk(child, scope, functionScope);
+    for (const key in node) {
+      const child = node[key];
+      if (child && typeof child === 'object' && Object.hasOwn(node, key)) walk(child, scope, functionScope);
     }
   };
   walk(program, root, root);
 
   const shadowed = new WeakSet<AstNode>();
-  for (const [id, scope] of references) {
-    for (let cur = scope; cur.parent; cur = cur.parent) {
-      if (cur.names.has(id.name)) {
-        shadowed.add(id);
-        break;
+  for (const scope of nested) {
+    for (const id of scope.refs) {
+      for (let cur = scope; cur.parent; cur = cur.parent) {
+        if (cur.names.has(id.name)) {
+          shadowed.add(id);
+          break;
+        }
       }
     }
   }
   const mutated = new Set(writes.filter(id => !shadowed.has(id)).map(id => id.name));
+  // Writes through a module-scope alias also invalidate the original object.
+  // Walk backwards so chains of aliases are handled in declaration order.
+  if (mutated.size) {
+    for (let i = program.body.length - 1; i >= 0; i--) {
+      const stmt = program.body[i];
+      const decl = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
+      if (decl?.type !== 'VariableDeclaration') continue;
+      for (let j = decl.declarations.length - 1; j >= 0; j--) {
+        const d = decl.declarations[j];
+        if (!mutated.has(d.id?.name)) continue;
+        let base = unwrapTsExpr(d.init);
+        while (base?.type === 'MemberExpression') base = unwrapTsExpr(base.object);
+        if (base?.type === 'Identifier') mutated.add(base.name);
+      }
+    }
+  }
   // Every generated base has a distinct spelling before the optional $ suffix.
   const name = (base: string) => {
     while (used.has(base)) base += '$';

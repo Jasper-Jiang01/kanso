@@ -3,6 +3,7 @@ import { incremental } from './incremental.js';
 export {
   compileKanso,
   extractModuleConstants,
+  prepareModuleConstants,
   type CompileOptions,
   type CompileResult,
   type CompileStats,

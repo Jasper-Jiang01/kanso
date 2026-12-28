@@ -55,6 +55,16 @@ const variants = await Promise.all(roots.map(async root => {
         files.forEach(([source,id],i) => plugin.transform.call({ warn() {} },
           i === edit ? source + '\n// revision ' + round : source, id));
       },
+      signal20k: () => {
+        const value = core.createSignal(0);
+        const left = core.createDerived(() => value() + 1);
+        const right = core.createDerived(() => value() * 2);
+        let sink = 0;
+        const stop = core.createEffect(() => { sink = left() + right(); });
+        for (let i = 1; i <= 20000; i++) core.batch(() => value.set(i));
+        assert.equal(sink, 60001);
+        stop();
+      },
       syncSSR500: () => {
         for (let i = 0; i < 500; i++) {
           ssr.renderToString(() => core.Column(core.Text(i), core.Button('action')));
@@ -79,7 +89,9 @@ const variants = await Promise.all(roots.map(async root => {
   };
 }));
 
-if (variants.length === 2) {
+// A CI baseline may predate the IR or intentionally emit different code.
+// Cache equivalence and runtime assertions above apply to both builds.
+if (variants.length === 2 && process.env.KANSO_TIMING_ONLY !== '1') {
   const [old, next] = variants;
   const sheets = variants.map(v => new v.compiler.AtomicCssSheet({ minify: true }));
   old.output.forEach((prev, i) => {

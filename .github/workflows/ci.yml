@@ -6,9 +6,15 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,14 +42,46 @@ jobs:
       - name: Run unit & compiler equivalence tests
         run: pnpm test
 
-      - name: Enforce < 3 KB gzipped runtime budget
-        run: pnpm size
+      - name: Test performance policies
+        run: pnpm test:perf
+
+      - name: Enforce library and application size budgets
+        run: node scripts/measure-size.mjs --json > sizes.json
 
       - name: Run architecture benchmark smoke check
         run: pnpm bench
 
-      - name: Run compiler benchmark
-        run: pnpm bench:compiler
+      - name: Checkout performance baseline
+        if: env.BASE_SHA != '' && env.BASE_SHA != '0000000000000000000000000000000000000000'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: .perf-base
+          persist-credentials: false
+
+      - name: Build baseline on the same runner
+        if: env.BASE_SHA != '' && env.BASE_SHA != '0000000000000000000000000000000000000000'
+        working-directory: .perf-base
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @kanso/vite-plugin... --filter @kanso/ssr... build
+
+      - name: Enforce behavior and paired performance budgets
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            pnpm perf:check --baseline .perf-base --out performance.json
+          else
+            pnpm perf:check --out performance.json
+          fi
+
+      - name: Save measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance
+          path: |
+            sizes.json
+            performance.json
 
       - name: Install Playwright engines
         run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit

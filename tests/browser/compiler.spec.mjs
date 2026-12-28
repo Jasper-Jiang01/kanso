@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { buildTokens } from '../../scripts/build-tokens.mjs';
 import { test } from './fixtures.mjs';
 import { buildSync, transformSync } from 'esbuild';
 import { resolve } from 'node:path';
@@ -291,4 +292,20 @@ test('concurrent SSR inside a page leaves native DOM and styles intact', async (
   expect(after).toBe(true);
   expect(styles).toBe(0);
   await expect(page.locator('main')).toHaveText('native');
+});
+
+test('a production Vite bundle folds transitive tokens and remounts independent nodes', async ({ page }) => {
+  const { code, slots } = await buildTokens();
+  expect(slots).toBe(0);
+  await page.setContent('<main></main><aside></aside>');
+  await page.evaluate(async url => {
+    const { run } = await import(url);
+    const stop = run(document.querySelector('main'));
+    window.stopOther = run(document.querySelector('aside'));
+    stop();
+  }, 'data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  await expect(page.locator('main')).toBeEmpty();
+  await expect(page.locator('aside p')).toHaveText(['Kanso v1', 'preview']);
+  await page.evaluate(() => window.stopOther());
+  await expect(page.locator('aside')).toBeEmpty();
 });

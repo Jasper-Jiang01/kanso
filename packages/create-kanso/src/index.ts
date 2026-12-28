@@ -70,7 +70,7 @@ export default defineConfig({
     return {
       '.gitignore': 'node_modules/\ndist/\n.DS_Store\n',
       'llms.txt': MINI_LLMS_TXT,
-      'README.md': `# ${name}\n\nEmbedded \`< 3 KB\` Kanso Web Component (\`<${tag}>\`) ready to drop into any React, Vue, Angular, or static HTML page.\n\n\`\`\`bash\npnpm install\npnpm dev\npnpm build\n\`\`\`\n`,
+      'README.md': `# ${name}\n\nEmbedded Kanso Web Component (\`<${tag}>\`) ready to drop into any React, Vue, Angular, or static HTML page.\n\n\`\`\`bash\npnpm install\npnpm dev\npnpm build\n\`\`\`\n`,
       'tsconfig.json': commonTsconfig,
       'vite.config.ts': `import { defineConfig } from 'vite';
 import { kansoPlugin } from '@kanso/vite-plugin';
@@ -141,7 +141,7 @@ export const WidgetView = view(WidgetModel, (m) =>
     Row(
       Text('${name}').bold(),
       Spacer(),
-      Badge('< 3KB Widget').primary()
+      Badge('< 3 KiB Runtime').primary()
     ).middle(),
     Text(\`Count: \${m.count} (×2 = \${m.doubled})\`).mono(),
     Button('Increment').primary().click(m.inc)

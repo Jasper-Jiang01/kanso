@@ -76,11 +76,11 @@ export function _walk(root: Node, path: number[]): Node {
   return cur;
 }
 
+const read = <T>(value: T | (() => T)): T =>
+  typeof value === 'function' ? (value as () => T)() : value;
+
 const bind = (g: () => unknown, fn: (v: unknown) => void): void => {
-  createEffect(() => {
-    const r = g();
-    fn(typeof r === 'function' ? (r as () => unknown)() : r);
-  });
+  createEffect(() => fn(read(g())));
 };
 
 export const _text = (n: Text, g: () => unknown): void =>
@@ -114,11 +114,12 @@ export const _style = (el: HTMLElement, prop: string, g: () => string): void =>
       : ((el.style as unknown as Record<string, string>)[prop] = String(v))
   );
 
+type DelegatedElement = Node & { _kc?: EventListener; disabled?: boolean };
 const hClick = (e: Event & { _k?: 1 }) => {
   if (!e._k) {
     e._k = 1;
     for (
-      let n = e.target as (Node & { _kc?: EventListener; disabled?: boolean }) | null;
+      let n = e.target as DelegatedElement | null;
       n;
       n = n.parentNode
     )
@@ -127,10 +128,9 @@ const hClick = (e: Event & { _k?: 1 }) => {
 };
 
 export const _on = (el: Element, ev: string, fn: EventListener): void => {
-  const t = el as Element & { _kc?: EventListener };
-  if (ev === 'click' && !t._kc) {
+  if (ev === 'click' && !(el as DelegatedElement)._kc) {
     _host().document.addEventListener?.(ev, hClick);
-    t._kc = fn;
+    (el as DelegatedElement)._kc = fn;
   } else {
     el.addEventListener(ev, fn);
     onCleanup(() => el.removeEventListener(ev, fn));
@@ -138,13 +138,12 @@ export const _on = (el: Element, ev: string, fn: EventListener): void => {
 };
 
 export const _input = (el: Element, fn: (value: string, e: Event) => void): void => {
-  const inp = el as HTMLInputElement;
   _on(el, 'compositionstart', () => composingSet.add(el));
   _on(el, 'compositionend', (e) => {
-    if (composingSet.delete(el)) fn(inp.value, e);
+    if (composingSet.delete(el)) fn((el as HTMLInputElement).value, e);
   });
   _on(el, 'input', (e) => {
-    if (!composingSet.has(el) && !(e as InputEvent).isComposing) fn(inp.value, e);
+    if (!composingSet.has(el) && !(e as InputEvent).isComposing) fn((el as HTMLInputElement).value, e);
   });
 };
 
@@ -189,11 +188,11 @@ export function _createSwapper(anchor: Comment) {
   return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
     if (fn) {
-      let bad = 0;
-      o = createChildOwner(undefined, eh && ((e) => ((bad = 1), clear(true), eh(e))));
+      // A caught error clears the owner before the render returns.
+      o = createChildOwner(undefined, eh && ((e) => (clear(true), eh(e))));
       try {
         const b = runWithOwner(o, () => toNodes(fn()));
-        if (!bad) ins(anchor.parentNode, (nodes = b), anchor);
+        if (o) ins(anchor.parentNode, (nodes = b), anchor);
       } catch (err) {
         const c = o;
         if (!eh) clear(true);
@@ -241,7 +240,7 @@ export function Match<T>(
       createEffect(() => {
         if (typeof src !== 'object') {
           const b = br as BooleanBranches,
-            fn = (typeof src === 'function' ? src() : src) ? b.then : b.else;
+            fn = read(src) ? b.then : b.else;
           if (fn !== prev) swap((prev = fn) as (() => Renderable) | undefined);
         } else {
           const b = br as ResourceBranches<T>,
@@ -278,7 +277,6 @@ function computeLIS(a: Int32Array): number[] {
 }
 
 interface ListEntry<T> {
-  k: string | number;
   o: Owner;
   n: Node[];
   x: Signal<T>;
@@ -306,21 +304,22 @@ export function List<T>(
   return {
     [RENDER_SYMBOL]() {
       const [frag, anchor] = _fragAnchor();
-      let old: ListEntry<T>[] = [];
-      let oldMap = new Map<string | number, ListEntry<T>>();
-      const drop = (e: ListEntry<T>, imm?: boolean) => leaveNodes(e.o, e.n, imm);
+      let oldMap = new Map<PropertyKey, ListEntry<T>>();
 
       createEffect(() => {
-        const items = typeof itemsFn === 'function' ? itemsFn() : itemsFn;
+        const items = read(itemsFn);
         const parent = anchor.parentNode!;
         const len = items.length;
         const next = new Array<ListEntry<T>>(len);
-        const nextMap = new Map<string | number, ListEntry<T>>();
+        const nextMap = new Map<PropertyKey, ListEntry<T>>();
         const map = new Int32Array(len);
 
         for (let i = 0; i < len; i++) {
           const item = items[i];
-          const k = keyFn(item, i);
+          // Duplicate keys cannot be reused safely. Keep the extra owner
+          // addressable for disposal instead of overwriting the first row.
+          let k: PropertyKey = keyFn(item, i);
+          if (nextMap.has(k)) k = Symbol();
           let e = oldMap.get(k);
           if (e) {
             e.x.set(item);
@@ -330,10 +329,9 @@ export function List<T>(
             const o = createChildOwner();
             const x = createSignal(item);
             const idx = createSignal(i);
-            const px = _itemProxy(x);
-            const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
+            const built = runWithOwner(o, () => toNodes(renderItem(_itemProxy(x), idx)));
             if (!built.length) built.push(cmt());
-            e = { k, o, n: built, x, i: idx, j: i };
+            e = { o, n: built, x, i: idx, j: i };
             map[i] = -1;
           }
           e.j = i;
@@ -341,7 +339,10 @@ export function List<T>(
           nextMap.set(k, e);
         }
 
-        for (const e of old) if (!nextMap.has(e.k)) drop(e);
+        // The map already preserves the previous render order.
+        oldMap.forEach((entry, key) => {
+          if (!nextMap.has(key)) leaveNodes(entry.o, entry.n);
+        });
 
         const lis = computeLIS(map);
         for (let i = len - 1, li = lis.length - 1, ref: Node = anchor; i >= 0; i--) {
@@ -350,12 +351,10 @@ export function List<T>(
           else ins(parent, e.n, ref);
           ref = e.n[0];
         }
-        old = next;
         oldMap = nextMap;
       });
 
-      onCleanup(() => old.forEach((e) => drop(e, true)));
-
+      onCleanup(() => oldMap.forEach((e) => leaveNodes(e.o, e.n, true)));
       return frag;
     },
   };
@@ -389,7 +388,7 @@ export function mount(
   if (!host.isConnected) host.addEventListener('click', hClick);
   return (host._kd = createRoot((dispose) => {
     const fn = () => (host._kd === fn && (host._kd = undefined), dispose());
-    const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
+    const nodes = toNodes(read(viewInput));
     hydration?.finish(container, nodes);
     nodes.forEach((n) => n.parentNode !== container && container.appendChild(n));
     onCleanup(() => nodes.forEach(rm));

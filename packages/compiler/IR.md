@@ -50,3 +50,13 @@ The session retains the latest result for each module ID, up to 128 by default, 
 `ROUNDS=30 pnpm bench:incremental ../baseline` compares two built trees using the same example files. The browser compiler runs in Node for timing. The Vite batch changes one module and calls the serve plugin transform on the whole corpus. This measures transform work, excluding server, network and browser reload time. The SSR cases render 500 small pages synchronously or release 32 suspended renders together. For browser behavior, `pnpm test:browser --project=firefox` uses a worker-local application directory that is removed on teardown.
 
 For a longer tail-latency check, `SSR_ONLY=1 ROUNDS=500 pnpm bench:incremental ../baseline` runs the same correctness checks and times only the two SSR batches. The JSON includes all timed samples in execution order.
+
+## Cross-module constants
+
+`prepareModuleConstants(source, id)` parses a TypeScript module once and returns a function that accepts the same `resolveImportedConsts(specifier, importerId)` callback as the compiler. `extractModuleConstants(source, id, resolve)` runs both steps. Neither entry executes module code. The Vite plugin supplies the filesystem resolver. Browser callers can supply their own tables of constants.
+
+The resolver follows relative TypeScript imports, aliased bindings, literal default exports, explicit re-exports and a single unambiguous `export *`. Unknown values remain runtime expressions. Explicit bindings take precedence over star exports, including dynamic bindings. Multiple star sources, type-only imports, cycles, unresolved files, real JS siblings and chains deeper than 64 modules fall back conservatively. Keep token modules immutable. Static analysis cannot establish the effects of arbitrary calls or writes through external references.
+
+Each plugin instance keeps up to 256 parsed summaries and their source strings. A fresh traversal per transform memoizes diamond dependencies, checks the current source, and records every candidate path against the consuming view. The plugin reuses leaf values and recomputes dependent values. This also happens when checking a module compilation cache hit. The next transform replaces old edges. The build-start hook clears all caches. Emitted imports remain available for module side effects.
+
+Run `pnpm bench:modules ../baseline` after building both checkouts. The fixture passes a record and a scalar through an intermediate module and a barrel. Vite bundles the view with its own runtime, then happy-dom verifies two labels and times 200 mount/dispose pairs per batch. Playwright runs the production bundle separately in each browser.

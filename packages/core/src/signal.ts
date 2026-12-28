@@ -11,6 +11,8 @@ export type ErrorHandler = (err: Error) => void;
 export type ExitRunner = (o: Owner, done: () => void) => boolean;
 
 interface Source {
+  // A runtime without derived values can tree-shake the entire evaluator.
+  update?(): void;
   v: number;
   s: Set<Subscriber>;
 }
@@ -29,6 +31,7 @@ interface SignalNode<T> extends Source {
 
 interface DerivedNode<T> extends Source, Subscriber {
   k: 0;
+  update(): void;
   x: T;
   f: () => T;
 }
@@ -94,19 +97,26 @@ export function handleError(err: unknown, owner: Owner | null = activeOwner): vo
   throw error;
 }
 
-export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
-  const po = activeOwner,
-    ps = activeSub,
-    pe = activeEffect;
+// Both tracked reads and untracked owner scopes restore the same frame,
+// even if evaluation throws. An explicit subscriber resets its dependency cursor.
+function runScope<T>(o: Owner | null, fn: () => T, sub: Subscriber | null = null, effect: EffectNode | null = null): T {
+  const po = activeOwner, ps = activeSub, pe = activeEffect;
   activeOwner = o;
-  activeSub = activeEffect = null;
+  activeSub = sub;
+  activeEffect = effect;
+  if (sub) sub.i = 0;
   try {
     return fn();
   } finally {
+    if (sub && sub.i < sub.d.length) trimDeps(sub, sub.i);
     activeOwner = po;
     activeSub = ps;
     activeEffect = pe;
   }
+}
+
+export function runWithOwner<T>(o: Owner | null, fn: () => T): T {
+  return runScope(o, fn);
 }
 
 export function createRoot<T>(fn: (dispose: () => void) => T): T {
@@ -116,20 +126,20 @@ export function createRoot<T>(fn: (dispose: () => void) => T): T {
 }
 
 export function onCleanup(cb: Cleanup): void {
-  if (activeEffect) activeEffect.c.push(cb);
-  else if (activeOwner && !activeOwner.z) (activeOwner.c ??= []).push(cb);
+  const target = activeEffect ?? activeOwner;
+  if (target && !target.z) (target.c ??= []).push(cb);
 }
 
 function trimDeps(sub: Subscriber, from = 0): void {
   const d = sub.d;
-  if (from < d.length) {
-    for (let j = from; j < d.length; j++) d[j].s.delete(sub);
-    d.length = sub.dv.length = from;
+  while (d.length > from) {
+    d.pop()!.s.delete(sub);
+    sub.dv.pop();
   }
 }
 
 function runCleanups(list: Cleanup[] | null): void {
-  if (list) while (list.length) list.pop()!();
+  while (list?.length) list.pop()!();
 }
 
 function disposeEffect(e: EffectNode): void {
@@ -138,16 +148,14 @@ function disposeEffect(e: EffectNode): void {
   trimDeps(e);
   runCleanups(e.c);
   e.o?.ef?.delete(e);
+  e.o = null;
 }
 
 export function disposeOwner(o: Owner): void {
   if (o.z) return;
   o.z = true;
   o.ch?.forEach(disposeOwner);
-  o.ef?.forEach((e) => {
-    e.o = null;
-    disposeEffect(e);
-  });
+  o.ef?.forEach(disposeEffect);
   runCleanups(o.c);
   o.p?.ch?.delete(o);
   o.ch = o.ef = o.p = null;
@@ -158,25 +166,23 @@ function track(src: Source): void {
   if (!sub) return;
   const d = sub.d,
     i = sub.i;
-  // 99% steady-state fast path: dependency order unchanged -> O(1) version stamp, zero Set churn!
-  if (d[i] === src) {
-    sub.dv[i] = src.v;
-    sub.i = i + 1;
-    return;
+  if (d[i] !== src) {
+    // Only search the old prefix for a source we already subscribe to.
+    if (d[i - 1] === src || (src.s.has(sub) && d.indexOf(src) < i)) return;
+    trimDeps(sub, i);
+    d.push(src);
+    src.s.add(sub);
   }
-  // New sources are not in the subscriber set. Avoid scanning the whole
-  // prefix for each fresh list index or key during mount and reorder.
-  if (d[i - 1] === src || (src.s.has(sub) && d.indexOf(src) < i)) return;
-  if (i < d.length) trimDeps(sub, i);
-  d.push(src);
-  sub.dv.push(src.v);
-  sub.i = i + 1;
-  src.s.add(sub);
+  sub.dv[sub.i++] = src.v;
 }
 
+// Shared callbacks avoid allocating a closure per signal write.
+const markDirty = (sub: Subscriber) => markSub(sub, DIRTY);
+const markCheck = (sub: Subscriber) => markSub(sub, CHECK);
+
 function markSub(sub: Subscriber, st: number): void {
-  if (sub.st >= st) return; // Includes COMPUTING, above both CHECK and DIRTY.
   const prev = sub.st;
+  if (prev >= st) return; // Includes COMPUTING, above both CHECK and DIRTY.
   sub.st = st;
   // A pending CHECK promoted to DIRTY has already propagated.
   if (prev !== CLEAN) return;
@@ -191,51 +197,30 @@ function markSub(sub: Subscriber, st: number): void {
       }
     }
   } else {
-    (sub as DerivedNode<unknown>).s.forEach((c) => markSub(c, CHECK));
+    (sub as DerivedNode<unknown>).s.forEach(markCheck);
   }
 }
 
 function depsChanged(sub: Subscriber): boolean {
   for (let i = 0; i < sub.d.length; i++) {
     const dep = sub.d[i];
-    if ('k' in dep) updateDerived(dep as DerivedNode<unknown>);
+    dep.update?.();
     if (dep.v !== sub.dv[i]) return true;
   }
   return false;
 }
 
-const runSub = <T>(
-  sub: Subscriber,
-  o: Owner | null,
-  ef: EffectNode | null,
-  fn: () => T
-): T => {
-  sub.i = 0;
-  const ps = activeSub,
-    po = activeOwner,
-    pe = activeEffect;
-  activeSub = sub;
-  activeOwner = o;
-  activeEffect = ef;
-  try {
-    return fn();
-  } finally {
-    trimDeps(sub, sub.i);
-    activeSub = ps;
-    activeOwner = po;
-    activeEffect = pe;
-  }
-};
-
-function updateDerived<T>(n: DerivedNode<T>): void {
+function updateDerived<T>(this: DerivedNode<T>): void {
+  const n = this;
   if (n.st === COMPUTING) throw new Error('circular derived');
-  if (n.st === CLEAN || (n.st === CHECK && !depsChanged(n))) {
+  if (n.st === CLEAN) return;
+  if (n.st === CHECK && !depsChanged(n)) {
     n.st = CLEAN;
     return;
   }
   n.st = COMPUTING;
   try {
-    const next = runSub(n, activeOwner, null, n.f);
+    const next = runScope(activeOwner, n.f, n);
     n.st = CLEAN;
     if (!n.v || !Object.is(n.x, next)) ((n.x = next), n.v++);
   } catch (err) {
@@ -247,10 +232,13 @@ function updateDerived<T>(n: DerivedNode<T>): void {
 function runEffect(e: EffectNode): void {
   if (e.z) return;
   try {
-    const skip = e.st === CHECK && !depsChanged(e);
-    if (!skip) runCleanups(e.c);
+    if (e.st === CHECK && !depsChanged(e)) {
+      e.st = CLEAN;
+      return;
+    }
+    runCleanups(e.c);
     e.st = CLEAN;
-    if (!skip) runSub(e, e.o, e, e.f);
+    runScope(e.o, e.f, e, e);
   } catch (err) {
     handleError(err, e.o);
   }
@@ -311,16 +299,16 @@ export function createSignal<T>(initialValue: T): Signal<T> {
     if (Object.is(n.x, val)) return;
     n.x = val;
     n.v++;
-    n.s.forEach((s) => markSub(s, DIRTY));
+    n.s.forEach(markDirty);
   };
-  const sig = get as Signal<T>;
-  sig.get = get;
-  sig.set = set;
-  return sig;
+  get.get = get;
+  get.set = set;
+  return get;
 }
 
 export function createDerived<T>(fn: () => T): () => T {
   const n: DerivedNode<T> = {
+    update: updateDerived,
     k: 0,
     x: undefined as T,
     v: 0,
@@ -331,7 +319,7 @@ export function createDerived<T>(fn: () => T): () => T {
     i: 0,
     s: new Set(),
   };
-  return (): T => (updateDerived(n), track(n), n.x);
+  return (): T => (n.update(), track(n), n.x);
 }
 
 export function createEffect(fn: () => void): () => void {

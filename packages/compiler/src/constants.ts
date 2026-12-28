@@ -4,13 +4,17 @@ import type { StaticConstValue } from './core.js';
 export type Constants = ReturnType<typeof createConstants>;
 
 // Constant folding is scoped to one input program, including nested rewrites.
-export function createConstants(values: Map<string, StaticConstValue>, shadowed: WeakSet<AstNode>) {
+export function createConstants(
+  values: Map<string, StaticConstValue>,
+  shadowed: WeakSet<AstNode>,
+  imported?: (name: string) => StaticConstValue | undefined
+) {
   function lookupConstValue(node: AstNode | null | undefined): StaticConstValue | undefined {
     const n = unwrapTsExpr(node);
     if (!n) return undefined;
     if (n.type === 'Identifier') {
       if (shadowed.has(n)) return undefined;
-      return values.get(n.name);
+      return values.get(n.name) ?? imported?.(n.name);
     }
     if (n.type === 'MemberExpression') {
       const parent = lookupConstValue(n.object);
@@ -115,14 +119,14 @@ export function createConstants(values: Map<string, StaticConstValue>, shadowed:
       const out: Record<string, StaticConstValue> = {};
       let count = 0;
       for (const prop of node.properties ?? []) {
-        if (prop.type !== 'Property' || prop.computed) continue;
+        // A spread, computed key or accessor can replace earlier fields.
+        if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init') return undefined;
         const key = prop.key?.name ?? prop.key?.value;
-        if (!key) continue;
+        if (!key || key === '__proto__') return undefined;
         const val = extractStaticConstNode(prop.value);
-        if (val !== undefined) {
-          out[String(key)] = val;
-          count++;
-        }
+        if (val === undefined) return undefined;
+        out[String(key)] = val;
+        count++;
       }
       return count > 0 ? out : undefined;
     }
