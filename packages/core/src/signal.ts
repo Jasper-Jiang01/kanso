@@ -51,6 +51,7 @@ export interface Owner {
 }
 
 let activeSub: Subscriber | null = null;
+export const isTracking = () => activeSub !== null;
 let activeOwner: Owner | null = null;
 let activeEffect: EffectNode | null = null;
 
@@ -154,7 +155,9 @@ function track(src: Source): void {
     sub.i = i + 1;
     return;
   }
-  for (let j = 0; j < i; j++) if (d[j] === src) return;
+  // New sources are not in the subscriber set. Avoid scanning the whole
+  // prefix for each fresh list index or key during mount and reorder.
+  if (d[i - 1] === src || (src.s.has(sub) && d.indexOf(src) < i)) return;
   if (i < d.length) trimDeps(sub, i);
   d.push(src);
   sub.dv.push(src.v);

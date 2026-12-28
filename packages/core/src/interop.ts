@@ -1,3 +1,4 @@
+import { trackInput } from './reactive-object.js';
 import {
   _setEx,
   batch,
@@ -182,6 +183,7 @@ export function _use<El extends HTMLElement, Opts>(
       let first = true;
       createEffect(() => {
         const val = getOptions();
+        trackInput(val);
         if (first) {
           first = false;
           return;

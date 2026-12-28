@@ -57,8 +57,13 @@ type SSRDocInstance = ReturnType<typeof createSSRDocument> & {
 let docStorage: AsyncStoreLike<SSRDocInstance> | null = null;
 let syncActiveDoc: SSRDocInstance | null = null;
 
-async function ensureAsyncDocStorage(): Promise<AsyncStoreLike<SSRDocInstance> | null> {
-  if (docStorage) return docStorage;
+// Concurrent cold requests must share the same AsyncLocalStorage instance.
+let storageInit: Promise<AsyncStoreLike<SSRDocInstance> | null> | undefined;
+function ensureAsyncDocStorage() {
+  return storageInit ??= loadAsyncDocStorage();
+}
+
+async function loadAsyncDocStorage(): Promise<AsyncStoreLike<SSRDocInstance> | null> {
   try {
     const dynImport = new Function('m', 'return import(m)') as (m: string) => Promise<{
       AsyncLocalStorage?: new <T>() => AsyncStoreLike<T>;
@@ -303,7 +308,8 @@ function finalizeSSRResult(
   const stateScript = stateJson
     ? `<script id="__KANSO_STATE__" type="application/json">${stateJson}</script>`
     : '';
-  const css = (options.includeBaseCss !== false ? BASE_CSS : '') + runtimeRules;
+  const css = (options.includeBaseCss !== false ? BASE_CSS : '') +
+    runtimeRules + Array.from(doc._kansoStyles.values()).join('\n');
   return { html, stateScript, css };
 }
 
@@ -370,6 +376,34 @@ export async function renderSSRAsync(
   });
 }
 
+// All chunks of a response share the emitted keys. Send late CSS outside
+// the replacement template, before its content becomes visible.
+function renderStreamPart(
+  view: Renderable | (() => Renderable),
+  bindings: ScopedBinding[] | undefined,
+  emitted: Set<string>,
+  stream?: StreamDocContext
+) {
+  return withServerDOM((doc: SSRDocInstance) => {
+    doc._streamCtx = stream;
+    const { container, dispose } = mountIntoSSRDoc(doc, view, bindings);
+    try {
+      let css = '';
+      for (const [key, rule] of doc._kansoStyles) {
+        if (!emitted.has(key)) {
+          emitted.add(key);
+          css += rule;
+        }
+      }
+      const style = css ? `<style>${css.replace(/</g, '\\3c ')}</style>` : '';
+      return { style, html: container.childNodes.map(child => child.toHtml()).join('') };
+    } finally {
+      dispose();
+      doc._streamCtx = undefined;
+    }
+  });
+}
+
 // Web-standard Streaming SSR (ReadableStream<Uint8Array>) for Node 18+, Cloudflare Workers, Edge
 export function renderToStream(
   chunks: Array<() => Renderable>,
@@ -377,6 +411,7 @@ export function renderToStream(
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let idx = 0;
+  const emitted = new Set<string>();
 
   return new ReadableStream<Uint8Array>({
     pull(controller) {
@@ -384,11 +419,8 @@ export function renderToStream(
         controller.enqueue(encoder.encode(`<style id="__KANSO_CSS__">${BASE_CSS}</style>`));
       }
       if (idx < chunks.length) {
-        const html = renderToString(chunks[idx++], {
-          includeBaseCss: false,
-          provide: options.provide,
-        });
-        controller.enqueue(encoder.encode(html));
+        const { style, html } = renderStreamPart(chunks[idx++], options.provide, emitted);
+        controller.enqueue(encoder.encode(style + html));
         return;
       }
       if (options.models) {
@@ -557,28 +589,19 @@ export function renderToStreamAsync(
       await ensureAsyncDocStorage();
       const pending: Array<{ id: string; task: Promise<() => Renderable> }> = [];
 
-      const shellHtml = withServerDOM((doc) => {
-        const streamDoc = doc as SSRDocInstance;
-        streamDoc._streamCtx = {
-          seq: 0,
-          register(id, task) {
-            pending.push({ id, task });
-          },
-        };
-        const { container, dispose } = mountIntoSSRDoc(doc, viewInput, options.provide);
-        try {
-          return container.childNodes.map((c) => c.toHtml()).join('');
-        } finally {
-          dispose();
-          streamDoc._streamCtx = undefined;
-        }
+      const emitted = new Set<string>();
+      const shell = renderStreamPart(viewInput, options.provide, emitted, {
+        seq: 0,
+        register(id, task) {
+          pending.push({ id, task });
+        },
       });
 
       let firstChunk = '';
       if (options.includeBaseCss) {
         firstChunk += `<style id="__KANSO_CSS__">${BASE_CSS}</style>`;
       }
-      firstChunk += shellHtml;
+      firstChunk += shell.style + shell.html;
       if (pending.length > 0) {
         firstChunk += STREAM_SWAP_HELPER;
       }
@@ -598,12 +621,9 @@ export function renderToStreamAsync(
           for (const item of pending) {
             item.task.then((renderResolved) => {
               if (closed) return;
-              const resolvedHtml = renderToString(renderResolved, {
-                includeBaseCss: false,
-                provide: options.provide,
-              });
+              const { style, html } = renderStreamPart(renderResolved, options.provide, emitted);
               const tplId = `__kb_tpl_${item.id}`;
-              const chunk = `<template id="${tplId}">${resolvedHtml}</template><script>$KB(${JSON.stringify(item.id)},${JSON.stringify(tplId)})</script>`;
+              const chunk = `${style}<template id="${tplId}">${html}</template><script>$KB(${JSON.stringify(item.id)},${JSON.stringify(tplId)})</script>`;
               controller.enqueue(encoder.encode(chunk));
               if (--remaining === 0) {
                 clearTimeout(timer);

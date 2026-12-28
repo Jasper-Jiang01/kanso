@@ -380,6 +380,7 @@ export function createSSRDocument() {
   (documentElement as unknown as { dataset: Record<string, string> }).dataset = {};
 
   return {
+    _kansoStyles: new Map<string, string>(),
     head,
     body,
     documentElement,

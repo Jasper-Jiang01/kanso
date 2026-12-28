@@ -5,7 +5,7 @@
 <br />
 
 [![CI](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml/badge.svg)](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml)
-![Core Runtime](https://img.shields.io/badge/核心运行时-2.99%20KB%20gzip-10b981)
+![Core Runtime](https://img.shields.io/badge/核心运行时-2.98%20KB%20gzip-10b981)
 ![Compiler](https://img.shields.io/badge/编译器-Rust%20Oxc%20静态蒸发-6366f1)
 ![Zero JSX](https://img.shields.io/badge/代码风格-Python%20说话式纯%20TS-3b82f6)
 [![License: MIT](https://img.shields.io/badge/开源协议-MIT-f59e0b.svg)](./LICENSE)
@@ -24,7 +24,7 @@
 2. **业务状态被囚禁在“视觉组件树”中**：把状态塞进 UI 函数导致“状态一变、组件重跑”，进而衍生出 `useState / useMemo / useCallback / useEffect` 依赖数组失控、闭包过期、`<Context.Provider>` 层层套娃，最后又不得不引入外部状态库把状态从组件树里“抢救”出来。
 3. **让用户的浏览器替编译器背负运行时税**：在客户端塞入 40 KB+ 的虚拟 DOM Diff、Fiber 调度器与合成事件层，每次局部数据跳动都要重新构造对象树做比对。
 
-**Kanso（简素）** 彻底跳出了这条同质化路线：将 **Python“说话式”的简洁直觉**、**独立于 UI 的扁平信号状态图（State-Graph First）** 与 **基于 Rust `oxc-parser` 的构建期静态蒸发（AOT Evaporation）** 融为一体——在保持完整工程能力的同时，将核心运行时压缩到了 **`2.99 KB`（gzip）**。
+**Kanso（简素）** 彻底跳出了这条同质化路线：将 **Python“说话式”的简洁直觉**、**独立于 UI 的扁平信号状态图（State-Graph First）** 与 **基于 Rust `oxc-parser` 的构建期静态蒸发（AOT Evaporation）** 融为一体——在保持完整工程能力的同时，将核心运行时压缩到了 **`2.98 KB`（gzip）**。
 
 ---
 
@@ -44,7 +44,7 @@ export const TodoStore = model({
     { id: 2, title: '将核心运行时死守在 3 KB gzip 红线以内', done: false, originHours: 5 },
   ],
 
-  get remaining() {
+  get remaining(): number {
     return this.items.filter((i) => !i.done).length;
   },
 
@@ -58,7 +58,7 @@ export const TodoStore = model({
     this.draft = '';
   },
   toggle(id: number) {
-    // 惰性深层代理直接靶向触发叶子 Signal 的 O(1) 更新！
+    // find 需要遍历查找，修改 done 可跳过列表键扫描。
     const hit = this.items.find((i) => i.id === id);
     if (hit) hit.done = !hit.done;
   },
@@ -223,7 +223,7 @@ flowchart LR
     OXC --> WALK["预解析 O(1) _walk() 节点指针"]
   end
 
-  subgraph Run["运行时 · @kanso/core/runtime (2.99 KB gzip)"]
+  subgraph Run["运行时 · @kanso/core/runtime (2.98 KB gzip)"]
     MODEL["脱离 DOM 的独立状态图 · model()"] -->|"Push-Pull 无闪烁信号"| SLOTS["靶向 Text / Attr / LIS 列表更新"]
     TPL -->|"cloneNode(true)"| DOM["持久真实的原生 DOM"]
     WALK --> SLOTS
@@ -237,7 +237,7 @@ flowchart LR
 * **伪类、父子联动悬停、容器查询、响应式 `Picture` 与跨模块常量折叠**：`.hover({...})`、`.group()` + `.groupHover({...})`、`.dark({...})`、`.sm()/.md()/.lg()`、`.container()` + `.cq(480, {...})`、纯 TS `keyframes()` + `.animate()`、响应式艺术指导 `Picture(src, { mobile, avif, webp })`、一等公民矢量 `Svg()` 与强类型 `.css({...})` 在构建期自动提取为去重原子 CSS（生产构建自动压缩为 `_k0, _k1` 极短哈希类名）；模块内无参纯子视图及跨文件导入的静态常量字典（如 `Svg(VIVO_SVGS.logo)`）在编译期直接折叠进 `<template>`，零动态绑定开销。
 
 ### 2. 状态图优先，视图只是无状态一次性投影（State-Graph First）
-* **扁平 `model({...})` + 惰性深层变更代理 + 说话式校验**：不仅顶层字段是信号，嵌套对象与数组同样支持 Python 式直接变更（`this.items.push(...)`、`this.items[0].done = true` 直接触发 $O(1)$ 局部更新，告别 `.map()` 浅拷贝心智负担）；内置 `.validate({ field: fn })` 响应式表单校验（`errors / isValid / errorOf / touch`）、带 `AbortSignal` 自动取消旧请求的 `.resource()` 异步状态机与 `.persist()` 本地持久化。
+* **扁平 `model({...})` + 惰性深层变更代理 + 说话式校验**：不仅顶层字段是信号，嵌套对象与数组同样支持 Python 式直接变更（`this.items.push(...)`、`this.items[0].done = true` 均可直接写入。非键字段变化且不影响筛选和排序时，列表可跳过键扫描）；内置 `.validate({ field: fn })` 响应式表单校验（`errors / isValid / errorOf / touch`）、带 `AbortSignal` 自动取消旧请求的 `.resource()` 异步状态机与 `.persist()` 本地持久化。
 * **局部实例与零 `<Provider>` 依赖共享**：全局共享直接导出 `model({...})`；组件内独立局部状态直接调用 `const local = Draft.create()`；跨深层视图共享直接用 `Owner` 所有权树上的 `createToken / provide / inject`，**零额外包装 DOM 节点**。
 * **天然支持 100% 状态保留 HMR 与 `@kanso/devtools` 时间旅行回滚**。
 
@@ -290,14 +290,14 @@ pnpm dev:vivo
 
 | 包 / 入口 | 核心职责 | Gzip | Brotli |
 | :--- | :--- | ---: | ---: |
-| **`@kanso/core/runtime`** | **AOT 编译目标核心运行时（零分配信号内核、全局点击事件委托、LIS `List`、中文 IME 保护）** | **2.99 KB** | **2.74 KB** |
-| `@kanso/core/model` | 脱离 DOM 的扁平状态图、惰性深层代理、`.validate()` 表单校验、`AbortSignal` 资源与 `.persist()` | **2.81 KB** | **2.60 KB** |
+| **`@kanso/core/runtime`** | **AOT 编译目标核心运行时（零分配信号内核、全局点击事件委托、LIS `List`、中文 IME 保护）** | **2.98 KB** | **2.73 KB** |
+| `@kanso/core/model` | 脱离 DOM 的扁平状态图、惰性深层代理、`.validate()` 表单校验、`AbortSignal` 资源与 `.persist()` | **2.90 KB** | **2.68 KB** |
 | `@kanso/core/virtual` | 10 万行级模运算槽位池化定高虚拟列表（`VirtualList`） | **0.99 KB** | **0.89 KB** |
 | `@kanso/ui` | 官方无头与空间组件库（`Tabs`、`Drawer`、`Combobox`、`Tooltip`、`SortableList`、Fenwick 可变行高 `DynamicVirtualList`） | **4.72 KB** | **4.24 KB** |
 | `@kanso/router` | 类型安全信号路由（`:params` 自动推导、`lazy` 分割、`preload`、View Transitions） | **1.90 KB** | **1.70 KB** |
 | `@kanso/devtools` | 实时状态图监控悬浮窗 + `Alt+Click` 视觉源码拾取溯源 + 多快照时间旅行回滚 | **2.90 KB** | **2.49 KB** |
 | `@kanso/testing` | 无 DOM 状态图测试底座 `testModel` + 零 `act()` 视图测试工具 `mountTest` | **0.88 KB** | **0.75 KB** |
-| `@kanso/ssr` | 零依赖服务端渲染、乱序流式 `renderToStreamAsync` 与原地无损 `Island` 水合 | **5.04 KB** | **4.56 KB** |
+| `@kanso/ssr` | 零依赖服务端渲染、乱序流式 `renderToStreamAsync` 与原地无损 `Island` 水合 | **5.17 KB** | **4.67 KB** |
 
 ### 可复现架构基准压测（`pnpm bench`，Node v26）
 
@@ -307,7 +307,7 @@ pnpm dev:vivo
 | **菱形信号无闪烁同步传播（100,000 次）** | **5,180,000+ ops/sec**（~0.19 µs/次） | 游标化零内存分配依赖校验，`A → B, C → D` 单次精确收敛 |
 | **100,000 行 `VirtualList` 首次挂载** | **1.97 ms**（仅创建 14 个池化 DOM 行） | 模运算固定槽位池复用 + GPU `translateY` |
 | **100,000 行 `VirtualList` 大跨度滚动帧** | **74.9 µs / 帧** | 仅占 120Hz 单帧预算（8.33 ms）的不到 1% |
-| **1,000 行列表内单行 $O(1)$ 靶向更新** | **69.4 µs / 次** | 行级 `ReactiveItem<T>` 代理跳过列表级 Diff |
+| **修改非键字段（100 / 1,000 / 10,000 行）** | **0 次键扫描，1 次文本写入** | `pnpm bench:list` 按索引修改一个模型字段。`pnpm bench` 的整数组复制与替换用例包含列表协调。 |
 | **1,000 行 LIS 整体倒序重排** | **3.88 ms** | 最长递增子序列 100% 复用既有 DOM 节点 |
 | **`@kanso/ssr` 服务端 `renderToString` 吞吐** | **79,600+ 页/秒**（12.6 µs/页） | 极简服务端 DOM，零 `jsdom` 开销 |
 
@@ -352,9 +352,10 @@ pnpm --filter @kanso/flowboard dev # 启动「简流 FlowBoard」敏捷协同工
 pnpm --filter @kanso/taobao dev    # 启动「淘宝商城」完整实战还原案例 (http://localhost:5188)
 pnpm dev                           # 启动 VDOM vs Kanso 同屏竞技场与 10 万行虚拟列表工作台
 
-pnpm test                          # 运行全部 60 项单元、编译器、UI 组件、路由、SSR、HMR 测试套件
+pnpm test                          # 运行全部单元、编译器、UI 组件、路由、SSR、HMR 测试套件
 pnpm size                          # 测量并校验 < 3 KB 核心运行时体积红线
 pnpm bench                         # 运行可复现架构性能压测
+pnpm bench:list                    # 记录字段修改耗时、键函数调用、绑定执行和 DOM 写入次数
 ```
 
 ---

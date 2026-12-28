@@ -46,6 +46,34 @@ for (const compile of [compileKanso, compileKansoBrowser]) {
       expect(api.app(3,4).textContent).toBe('52');
     });
 
+    it('keeps compiled For dependencies local across field, key and structural changes', () => {
+      const api = execute(compile(`
+        import { Column, Text, For, model, view } from '@kanso/core';
+        export const state = model({ rows:[{ id:1, text:'A' },{ id:2, text:'B' }] });
+        export const counts = { keys:0, labels:0 };
+        const key = (r: any) => { counts.keys++; return r.id; };
+        const label = (r: any) => { counts.labels++; return r.text; };
+        export const app = view(state, s => Column(For(s.rows, key, r => Text(label(r)))));
+      `).code);
+      const host = document.createElement('div');
+      const stop = core.mount(api.app, host);
+      try {
+        const original = host.querySelector('p');
+        expect(api.counts).toEqual({ keys: 2, labels: 2 });
+        api.state.rows[0].text = 'Z';
+        expect(host.textContent).toBe('ZB');
+        expect(api.counts).toEqual({ keys: 2, labels: 3 });
+        api.state.rows.reverse();
+        expect(host.textContent).toBe('BZ');
+        expect(host.querySelectorAll('p')[1]).toBe(original);
+        api.state.rows[1].id = 3;
+        expect(host.querySelectorAll('p')[1]).not.toBe(original);
+      } finally {
+        stop();
+        api.state.dispose();
+      }
+    });
+
     it('tracks named getters, array-valued expressions and named branch callbacks', () => {
       const api = execute(compile(`
         import { Column, Text, For, When, List, createSignal } from '@kanso/core';

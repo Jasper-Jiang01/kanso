@@ -1,3 +1,4 @@
+import { injectRuntimeRule } from './runtime-css.js';
 import { createEffect } from './signal.js';
 import {
   List,
@@ -120,19 +121,6 @@ function formatCssPropValue(prop: string, val: string | number): string {
     return `${val}px`;
   }
   return String(val);
-}
-
-const runtimeInjectedRules = new Set<string>();
-function injectRuntimeRule(key: string, cssRule: string): void {
-  if (typeof document === 'undefined' || runtimeInjectedRules.has(key)) return;
-  runtimeInjectedRules.add(key);
-  let styleEl = document.head.querySelector('style[data-kanso-runtime]') as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = document.createElement('style');
-    styleEl.dataset.kansoRuntime = 'true';
-    document.head.appendChild(styleEl);
-  }
-  styleEl.appendChild(document.createTextNode(`${cssRule}\n`));
 }
 
 function tok(v: string): string {

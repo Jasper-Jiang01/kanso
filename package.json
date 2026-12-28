@@ -13,7 +13,8 @@
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
     "size": "node scripts/measure-size.mjs",
-    "bench": "node scripts/benchmark.mjs"
+    "bench": "node scripts/benchmark.mjs",
+    "bench:list": "node scripts/benchmark-list.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

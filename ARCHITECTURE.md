@@ -12,7 +12,7 @@ Mainstream frameworks (React, Vue, Angular) differ in surface syntax yet share t
 | :--- | :--- | :--- |
 | **1. Hypertext Markup DSLs** (JSX / SFC HTML Templates + separate CSS files) | Closing-tag noise, context-switching across `.tsx` & `.css`, custom parsers, heavy IDE Language Servers (LSPs). | **100% Standard `.ts` Conversational Spatial Primitives** (`Column`, `Row`, `When`, `For`, `.between()`, `.card()`, `.strike()`). Native `tsc` works out of the box with zero custom LSP. |
 | **2. UI-Coupled Component State** (`useState` / `useEffect` inside re-running render functions) | Stale closures, dependency-array footguns, cascading re-renders, `<Context.Provider>` wrapper pyramids, untestable UI-locked logic. | **Detached Flat State-Graph (`model`) + Run-Once Views**: State, `get` derived signals, `AbortSignal` resources, and batched methods live outside DOM; views run **once** to wire signals to DOM slots. |
-| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees + 0-arg sub-views fuse into C++ `<template>.cloneNode(true)` + `_k0` short-hash atomic CSS; updates run in **$O(\Delta)$** inside a **`2.99 KB` gzip** runtime. |
+| **3. Runtime Virtual DOM & Synthetic Events** | 40 KB+ baseline JS payload, $O(N)$ tree allocation & diffing on 5% data ticks, GC pressure on mobile devices. | **Rust `oxc-parser` AOT Static Evaporation**: Static trees + 0-arg sub-views fuse into C++ `<template>.cloneNode(true)` + `_k0` short-hash atomic CSS; updates run in **$O(\Delta)$** inside a **`2.98 KB` gzip** runtime. |
 
 ---
 
@@ -52,7 +52,7 @@ stateDiagram-v2
 
 #### 2. Pythonic Flat `model({ ... })` Blueprint (`packages/core/src/model.ts`)
 Using `Object.getOwnPropertyDescriptors(init)`, a single flat TypeScript object literal unifies:
-1. **Plain data fields & nested objects/arrays** → writable `Signal<T>` properties backed by a WeakMap-cached **Lazy Deep Direct-Mutation Proxy** (`this.items.push(...)` and `this.items[0].done = true` mutate leaf signals directly in $O(1)$ without shallow-copy boilerplate);
+1. **Plain data fields & nested objects/arrays** → writable `Signal<T>` properties backed by a WeakMap-cached **Lazy Deep Direct-Mutation Proxy** (`this.items.push(...)` and `this.items[0].done = true` notify their respective subscribers without an array copy);
 2. **Native `get prop()` getters** → lazy memoized `createDerived` properties (`enumerable: true, get`) bound to the model instance (`this`), supporting arbitrary cross-getter reading independent of declaration order;
 3. **Native methods** → permanently `this`-bound, `batch()`-wrapped action transitions;
 4. **`.validate(rules)`** → reactive form validation schema attaching `errors`, `touched`, `isValid`, `errorOf(field)`, `touch()`, and `resetValidation()`;
@@ -95,7 +95,9 @@ Key compiler invariants battle-tested across real applications:
    - Evaluates identical AOT-compiled `_tpl` views and uncompiled `ViewBuilder` trees on Node.js / Cloudflare Workers / Edge runtimes using a ~250-line minimal server DOM (`SSRDocument`) and `AsyncLocalStorage` concurrency isolation (`renderSSRAsync`) — achieving **~80,000 pages/sec** with zero `jsdom` dependency.
    - **In-Place Slot Hydration (`hydrate` / `hydrateIslands`)**: Advances a non-destructive hydration cursor (`hCur`) over existing server-rendered DOM nodes instead of wiping `innerHTML`, preserving element references, active input focus, and replaying capture-phase user clicks recorded prior to bundle execution.
 2. **Constant-Memory Virtualization (`VirtualList`) & LIS Keyed Lists (`List` / `For`)**:
-   - `List` reconciles keyed arrays using Longest Increasing Subsequence (LIS) to perform the minimum possible `insertBefore` moves while mutating row fields in $O(1)$ via per-row `Signal<T>` proxies.
+   - `List` reconciles keyed arrays using Longest Increasing Subsequence (LIS) to perform the minimum possible `insertBefore` moves on structural updates. With a model-backed list, the list effect tracks length, indices, and the properties used by the key function. Each row tracks the fields read by its bindings. Editing an unrelated field leaves the list effect idle.
+   - A bare `state.rows` read tracks reference replacement. Read `.length`, an index, a property, or enumerate keys to observe those changes. Whole-object inputs to resources and directives explicitly subscribe to their contents. Persistence tracks the serialized fields. Filtering, sorting and snapshot serialization can still scan the collection.
+   - `pnpm bench:list` measures an indexed non-key edit through synchronous DOM mutation in happy-dom. It records 100 updates after 15 warmups per size. A separate MutationObserver check verifies one text write. Pass a second built checkout via `node scripts/benchmark-list.mjs /path/to/checkout` to run the same workload against a baseline.
    - `VirtualList` renders 100,000+ rows in **< 2 ms** using a constant modulo-recycled DOM slot pool (`slotIdx = rowIndex % poolSize`, typically ~14 DOM nodes total) positioned via GPU-composited `translateY`.
 
 ---
@@ -104,7 +106,7 @@ Key compiler invariants battle-tested across real applications:
 
 | Package | Path | Description |
 | :--- | :--- | :--- |
-| `@kanso/core` | `packages/core` | Zero-alloc Push-Pull Signal kernel (`./runtime` **2.99 KB gzip**), Pythonic flat `model` with Deep Proxy & `.validate()`, spatial & conversational primitives, `.use()` DOM directive bridge, `keyframes()`/`.dark()`/`.cq()`, `VirtualList`, `Dialog`/`Popover` |
+| `@kanso/core` | `packages/core` | Zero-alloc Push-Pull Signal kernel (`./runtime` **2.98 KB gzip**), Pythonic flat `model` with Deep Proxy & `.validate()`, spatial & conversational primitives, `.use()` DOM directive bridge, `keyframes()`/`.dark()`/`.cq()`, `VirtualList`, `Dialog`/`Popover` |
 | `@kanso/ui` | `packages/ui` | **4.72 KB gzip** official zero-dependency WAI-ARIA headless & spatial components (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick-tree variable-height `DynamicVirtualList`, `sparklineDirective`) |
 | `@kanso/compiler` | `packages/compiler` | Dual-target AOT static lowerer (Rust `oxc-parser` for Node/Vite + `sucrase`/`acorn` for `< 5 ms` Browser Playground), 0-arg sub-view `<template>` fusion, `_k0` CSS minifier & `data-k-loc` dev stamper |
 | `@kanso/vite-plugin` | `packages/vite-plugin` | Vite pre-transform plugin, incremental virtual CSS chunks, build telemetry (`virtual:kanso-stats`) & AST-exact state-preserving HMR |

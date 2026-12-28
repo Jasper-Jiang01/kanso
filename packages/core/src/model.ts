@@ -1,3 +1,4 @@
+import { trackInput, isPlainTrackable, unwrapRaw, wrapDeep } from './reactive-object.js';
 import {
   batch,
   createChildOwner,
@@ -72,128 +73,6 @@ type Step = (inst: Record<string, unknown>, owner: Owner) => void;
 const def = (obj: object, k: string, d: PropertyDescriptor) =>
   Object.defineProperty(obj, k, d);
 
-const RAW_TARGET = Symbol('kanso-raw');
-
-const ARRAY_MUTATORS = new Set([
-  'push',
-  'pop',
-  'shift',
-  'unshift',
-  'splice',
-  'sort',
-  'reverse',
-  'fill',
-  'copyWithin',
-]);
-
-function isPlainTrackable(v: unknown): v is Record<PropertyKey, unknown> | unknown[] {
-  if (!v || typeof v !== 'object') return false;
-  if (Array.isArray(v)) return true;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-
-function unwrapRaw<T>(v: T): T {
-  if (v && typeof v === 'object' && RAW_TARGET in (v as object)) {
-    return (v as unknown as Record<symbol, T>)[RAW_TARGET];
-  }
-  return v;
-}
-
-function createDeepProxyFactory(onMutate: () => void) {
-  const proxyCache = new WeakMap<object, object>();
-  const propSignals = new WeakMap<object, Map<PropertyKey, Signal<unknown>>>();
-
-  const getLeafSig = (target: object, key: PropertyKey, initial: unknown): Signal<unknown> => {
-    let map = propSignals.get(target);
-    if (!map) {
-      map = new Map();
-      propSignals.set(target, map);
-    }
-    let sig = map.get(key);
-    if (!sig) {
-      sig = createSignal(initial);
-      map.set(key, sig);
-    }
-    return sig;
-  };
-
-  const wrap = <T>(val: T): T => {
-    const raw = unwrapRaw(val);
-    if (!isPlainTrackable(raw)) return raw;
-    const hit = proxyCache.get(raw);
-    if (hit) return hit as T;
-
-    const isArr = Array.isArray(raw);
-    const px = new Proxy(raw as Record<PropertyKey, unknown>, {
-      get(target, key, receiver) {
-        if (key === RAW_TARGET) return target;
-        if (typeof key === 'symbol') return Reflect.get(target, key, receiver);
-
-        if (isArr && ARRAY_MUTATORS.has(String(key))) {
-          const origFn = Reflect.get(target, key, target) as (...a: unknown[]) => unknown;
-          return (...args: unknown[]) =>
-            batch(() => {
-              const rawArgs = args.map(unwrapRaw);
-              const res = origFn.apply(target, rawArgs);
-              const map = propSignals.get(target);
-              if (map) {
-                map.forEach((s, k) => {
-                  s.set((target as Record<PropertyKey, unknown>)[k]);
-                });
-              }
-              onMutate();
-              return wrap(res);
-            });
-        }
-
-        const curVal = Reflect.get(target, key, receiver);
-        if (typeof curVal === 'function') return curVal;
-        // Track fine-grained leaf signal for property/index reads
-        const leaf = getLeafSig(target, key, curVal);
-        leaf();
-        return wrap(curVal);
-      },
-
-      set(target, key, nextVal) {
-        const cleanVal = unwrapRaw(nextVal);
-        const prevVal = (target as Record<PropertyKey, unknown>)[key];
-        const hadKey = Object.prototype.hasOwnProperty.call(target, key);
-        if (hadKey && Object.is(prevVal, cleanVal) && !(isArr && key === 'length')) {
-          return true;
-        }
-        (target as Record<PropertyKey, unknown>)[key] = cleanVal;
-        batch(() => {
-          const map = propSignals.get(target);
-          map?.get(key)?.set(cleanVal);
-          if (isArr && !hadKey) {
-            map?.get('length')?.set((target as unknown as unknown[]).length);
-          }
-          onMutate();
-        });
-        return true;
-      },
-
-      deleteProperty(target, key) {
-        if (!Object.prototype.hasOwnProperty.call(target, key)) return true;
-        const ok = Reflect.deleteProperty(target, key);
-        if (ok) {
-          batch(() => {
-            propSignals.get(target)?.get(key)?.set(undefined);
-            onMutate();
-          });
-        }
-        return ok;
-      },
-    });
-
-    proxyCache.set(raw, px);
-    return px as unknown as T;
-  };
-
-  return wrap;
-}
-
 function createResource<Src, Data>(
   owner: Owner,
   srcFn: () => Src,
@@ -211,6 +90,7 @@ function createResource<Src, Data>(
     runWithOwner(owner, () =>
       createEffect(() => {
         const src = srcFn();
+        trackInput(src);
         tick();
         const ac = new AbortController();
         onCleanup(() => ac.abort());
@@ -275,14 +155,11 @@ function build<S extends object>(
       if (!d.get && typeof d.value !== 'function') {
         const seed = overrides && k in overrides ? overrides[k] : cloneInitialValue(d.value);
         const sig = createSignal(unwrapRaw(seed));
-        const deepVer = createSignal(0);
-        const wrapDeep = createDeepProxyFactory(() => deepVer.set((v) => v + 1));
         def(inst, k, {
           enumerable: true,
-          get: () => {
-            deepVer();
-            return wrapDeep(sig());
-          },
+          // The field only tracks replacement. Index, shape and leaf reads
+          // subscribe separately in the proxy (including JSON persistence).
+          get: () => wrapDeep(sig()),
           set: (next: unknown) => sig.set(unwrapRaw(next)),
         });
       }
