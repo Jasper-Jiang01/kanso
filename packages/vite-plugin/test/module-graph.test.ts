@@ -98,3 +98,47 @@ it('prefers native JS for extensionless imports and rechecks removal', () => {
     expect(build()).toContain('() => (label)');
   } finally { dispose(); }
 });
+
+const consumer = `import { Column } from '@kanso/core';
+  import { Header as Title } from './index.js';
+  export const app = () => Column(Title());`;
+
+it('revalidates re-exported pure views, including tokens, changed barrels and dynamic fallbacks', () => {
+  const { build, write, hot, dispose } = project();
+  try {
+    write('tokens.ts', "export const label = 'first'");
+    write('parts.ts', `import { Text } from '@kanso/core'; import { label } from './tokens';
+      export default () => Text(label);`);
+    write('index.ts', "export { default as Header } from './parts'");
+    expect(build(consumer)).toContain('>first<');
+    build(consumer);
+    expect(hot('tokens.ts')).toEqual(['app.ts']);
+    write('tokens.ts', "export const label = 'second'");
+    expect(build(consumer)).toContain('>second<');
+    write('tokens.ts', "export const label = 'third'");
+    expect(build(consumer)).toContain('>third<');
+    write('index.ts', "export * from './next'");
+    expect(build(consumer)).toContain('Title()');
+    write('next.ts', "import { Text } from '@kanso/core'; export function Header() { return Text('next') }");
+    expect(build(consumer)).toContain('>next<');
+    expect(hot('tokens.ts')).toEqual([]);
+    write('next.ts', "import { Text } from '@kanso/core'; export function Header() { tick(); return Text('x') }");
+    expect(build(consumer)).toContain('Title()');
+    write('next.ts', "export { Header } from './index'");
+    expect(build(consumer)).toContain('Title()');
+  } finally { dispose(); }
+});
+
+it('declines ambiguous stars and respects explicit overrides', () => {
+  const { build, write, dispose } = project('build');
+  try {
+    write('part.ts', "import { Text } from '@kanso/core'; export const Header = () => Text('correct')");
+    write('alt.ts', "export const Header = external");
+    write('index.ts', "export * from './part'; export * from './alt'");
+    expect(build(consumer)).toContain('Title()');
+    write('index.ts', "export * from './part'; export { Header } from './alt'");
+    expect(build(consumer)).toContain('Title()');
+    write('index.ts', "import { Header as MyTitle } from './part'; export { MyTitle as Header }");
+    expect(build(consumer)).toContain('>correct<');
+  } finally { dispose(); }
+});

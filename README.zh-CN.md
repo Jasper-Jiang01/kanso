@@ -363,6 +363,8 @@ pnpm bench:incremental ../baseline # 与已构建的基线对比编译、Vite �
 pnpm bench:modules ../baseline
 pnpm perf:check --baseline ../baseline --out performance.json
 pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm bench:browser --baseline ../baseline --out browser-performance.json
+pnpm bench:http --baseline ../baseline --levels 1,32,128 --out ssr-http.json
 pnpm test:browser                  # 在三个真实浏览器中执行回归测试
 ```
 

@@ -21,3 +21,4 @@ export {
 
 export type { IncrementalOptions } from './incremental.js';
 export const createIncrementalCompiler = (capacity?: number) => incremental(compileKanso, capacity);
+export type { StaticView } from './static-view.js';

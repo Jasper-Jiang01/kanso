@@ -137,6 +137,7 @@ export interface LowerCtx {
   devSourceLoc: boolean;
   sheet: AtomicCssSheet;
   primAliases: Map<string, string>;
+  importedView?: (name: string) => ElementIR | undefined;
   inlineableViews: Map<string, AstNode>;
   inliningStack: Set<string>;
   reactiveParams: Set<string>;
@@ -237,6 +238,16 @@ export function lowerElement(node: AstNode, ctx: LowerCtx, root = false): Elemen
       ctx.inliningStack.delete(fnName);
       if (fused) {
         body.push(fused);
+        return;
+      }
+    }
+    // Only fuse direct zero-arg children in unrestricted flow containers.
+    if (ctx.importedView && tag === 'div' && !chain.steps.some(step => step.name === 'as') &&
+        child.type === 'CallExpression' && !child.optional && child.arguments.length === 0 &&
+        child.callee.type === 'Identifier' && !ctx.shadowed.has(child.callee)) {
+      const imported = ctx.importedView(child.callee.name);
+      if (imported) {
+        body.push(imported);
         return;
       }
     }

@@ -309,3 +309,41 @@ test('a production Vite bundle folds transitive tokens and remounts independent 
   await page.evaluate(() => window.stopOther());
   await expect(page.locator('aside')).toBeEmpty();
 });
+
+test('cross-module views preserve CSS, side effects, hydration and cleanup', async ({ page, browserName }) => {
+  const { buildViews, moduleURL } = await import('../../scripts/build-views.mjs');
+  const { loadPanel, checkMemory } = await import('../../scripts/browser-probes.mjs');
+  const client = await buildViews();
+  const server = await import(moduleURL((await buildViews('.', 'server')).code));
+  expect(client.metrics.slots).toBe(2);
+  const { html } = server.render('0');
+  expect(html).not.toContain('<!--k-->');
+  await loadPanel(page, client, html);
+  const snapshot = target => target.locator('main *').evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [node.tagName, node.parentElement.tagName, node.textContent, node.getAttribute('type'),
+      style.display, style.color, style.fontWeight, style.gap, style.padding];
+  }));
+  const reference = await page.context().newPage();
+  try {
+    const unfused = await buildViews('.', 'client', false);
+    expect(unfused.metrics.slots).toBe(5);
+    await loadPanel(reference, unfused);
+    await reference.evaluate(() => { window.app = window.fixture.run(window.host); });
+    expect(await snapshot(page)).toEqual(await snapshot(reference));
+    await reference.evaluate(() => window.app.stop());
+  } finally { await reference.close(); }
+  const adopted = await page.evaluate(() => {
+    const before = [...window.host.querySelectorAll('*')];
+    window.app = window.fixture.run(window.host, true);
+    return before.every((node, i) => node === window.host.querySelectorAll('*')[i]);
+  });
+  expect(adopted).toBe(true);
+  await expect(page.getByText('Overview')).toHaveCSS('color', 'rgb(21, 101, 192)');
+  await expect(page.getByText('Kanso')).toHaveCSS('font-weight', '700');
+  await page.getByRole('button').click();
+  await expect(page.locator('main p').last()).toHaveText('value-1');
+  await page.evaluate(() => { window.app.stop(); window.app = null; });
+  await expect(page.locator('main')).toBeEmpty();
+  await checkMemory(page, browserName === 'chromium', 3, 100);
+});

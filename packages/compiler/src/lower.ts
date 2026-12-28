@@ -21,7 +21,8 @@ export type {
 
 export function prepareModuleConstants(code: string, id = 'module.ts'): ModuleEvaluator {
   const parsed = parseSync(id, code);
-  return parsed.errors.length ? () => ({}) : prepareConstants(parsed.program as AstNode, id);
+  return parsed.errors.length ? Object.assign(() => ({}), { view: () => undefined })
+    : prepareConstants(parsed.program as AstNode, id, code);
 }
 
 export function extractModuleConstants(

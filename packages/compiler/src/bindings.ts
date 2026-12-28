@@ -57,6 +57,24 @@ export function analyzeBindings(program: AstNode) {
     return scope;
   }
   const writes: AstNode[] = [];
+  // Function exports are live bindings. A destructuring assignment or a
+  // loop target can replace them just like a direct assignment.
+  function recordWrite(raw: AstNode | undefined): void {
+    let target = unwrapTsExpr(raw);
+    while (target?.type === 'MemberExpression') target = unwrapTsExpr(target.object);
+    if (!target) return;
+    switch (target.type) {
+      case 'Identifier': writes.push(target); break;
+      case 'ObjectPattern':
+        for (const p of target.properties) recordWrite(p.type === 'RestElement' ? p.argument : p.value);
+        break;
+      case 'ArrayPattern':
+        for (const p of target.elements) recordWrite(p);
+        break;
+      case 'RestElement': recordWrite(target.argument); break;
+      case 'AssignmentPattern': recordWrite(target.left); break;
+    }
+  }
   const used = new Set<string>();
   const walk = (node: AstNode | AstNode[], scope: Scope, functionScope: Scope) => {
     if (Array.isArray(node)) {
@@ -72,9 +90,9 @@ export function analyzeBindings(program: AstNode) {
     if (node.type === 'Literal' || node.type === 'TemplateElement') return;
     if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression' ||
         (node.type === 'UnaryExpression' && node.operator === 'delete')) {
-      let target = unwrapTsExpr(node.left ?? node.argument);
-      while (target?.type === 'MemberExpression') target = unwrapTsExpr(target.object);
-      if (target?.type === 'Identifier') writes.push(target);
+      recordWrite(node.left ?? node.argument);
+    } else if (node.type === 'ForOfStatement' || node.type === 'ForInStatement') {
+      recordWrite(node.left);
     }
     if (node.type === 'VariableDeclaration') {
       const owner = node.kind === 'var' ? functionScope : scope;

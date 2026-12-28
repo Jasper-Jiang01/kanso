@@ -74,6 +74,20 @@ jobs:
             pnpm perf:check --out performance.json
           fi
 
+      - name: Install Playwright engines
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
+
+      - name: Run cross-browser compiler regressions
+        run: pnpm test:browser
+
+      - name: Measure browser performance, retention and HTTP isolation
+        shell: bash
+        run: |
+          args=()
+          if [ -f .perf-base/scripts/performance-gate.mjs ]; then args=(--baseline .perf-base); fi
+          pnpm bench:http "${args[@]}" --levels 8,64,128 --requests 256 --rounds 2 --out ssr-http.json
+          ROUNDS=15 pnpm bench:browser "${args[@]}" --out browser-performance.json
+
       - name: Save measurements
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,9 +96,5 @@ jobs:
           path: |
             sizes.json
             performance.json
-
-      - name: Install Playwright engines
-        run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
-
-      - name: Run cross-browser compiler regressions
-        run: pnpm test:browser
+            ssr-http.json
+            browser-performance.json

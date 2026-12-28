@@ -1,3 +1,4 @@
+import { materialize, type StaticView } from './static-view.js';
 import { TemplatePool } from './optimize.js';
 import { emitEdits, emitHeader, type EmitContext } from './codegen.js';
 import type { Expression, Key, Edit, Fragment } from './ir.js';
@@ -47,6 +48,7 @@ export interface CompileOptions {
   /** Disable optional IR passes for differential testing. */
   optimize?: boolean;
   devSourceLoc?: boolean;
+  resolveImportedView?: (source: string, importer: string, name: string) => StaticView | undefined;
   resolveImportedConsts?: (
     importSource: string,
     importerId: string
@@ -172,7 +174,9 @@ export function compileKansoCore(
   const { mutated, shadowed, name: fresh } = analyzeBindings(programNode);
   const constMap = new Map<string, StaticConstValue>();
 
-  if (options?.resolveImportedConsts) {
+  const viewImports = options?.resolveImportedView && options.optimize !== false
+    ? new Map<string, { source: string; name: string; end: number }>() : undefined;
+  if (options?.resolveImportedConsts || viewImports) {
     for (const stmt of programNode.body ?? []) {
       if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') continue;
       const srcSpec = stmt.source?.value;
@@ -181,7 +185,14 @@ export function compileKansoCore(
       }
       const specs: AstNode[] = (stmt.specifiers ?? []).filter((sp: AstNode) => sp.importKind !== 'type');
       if (specs.length === 0) continue;
-      const importedConsts = options.resolveImportedConsts(srcSpec, id);
+      if (viewImports) {
+        for (const sp of specs) {
+          const local = sp.local?.name;
+          const name = sp.type === 'ImportDefaultSpecifier' ? 'default' : sp.imported?.name ?? sp.imported?.value;
+          if (name && local && !mutated.has(local)) viewImports.set(local, { source: srcSpec, name, end: stmt.end });
+        }
+      }
+      const importedConsts = options?.resolveImportedConsts?.(srcSpec, id);
       if (!importedConsts) continue;
       for (const sp of specs) {
         if (sp.type === 'ImportDefaultSpecifier') {
@@ -361,7 +372,28 @@ export function compileKansoCore(
     return false;
   }
 
+  const retained = new Set<string>();
+  const resolved = new Map<string, StaticView | undefined>();
+  let remainingViews = 32;
+  function importedView(local: string) {
+    if (!remainingViews) return;
+    const ref = viewImports?.get(local);
+    if (!ref) return;
+    if (!resolved.has(local)) resolved.set(local, options!.resolveImportedView!(ref.source, id, ref.name));
+    const view = resolved.get(local);
+    if (!view) return;
+    // TypeScript strips unused named imports. Preserve initialization and
+    // side-effect order at the original import site, including through barrels.
+    if (!retained.has(ref.source)) {
+      ms.appendLeft(ref.end, `\nimport ${JSON.stringify(ref.source)};`);
+      retained.add(ref.source);
+    }
+    remainingViews--;
+    return materialize(view, localSheet, devSourceLoc);
+  }
+
   const ctx: LowerCtx = {
+    importedView: viewImports ? importedView : undefined,
     shadowed, source: code, fileLabel, devSourceLoc, sheet: localSheet, primAliases,
     inlineableViews, inliningStack: new Set(), reactiveParams, warnings, seenWarnings, constants, nested,
   };

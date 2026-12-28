@@ -12,6 +12,7 @@ interface Entry<T> {
   code: string;
   flags: number;
   dependencies: Map<string, Constants>;
+  views: Map<string, string | undefined>;
   result: T;
 }
 
@@ -50,7 +51,7 @@ export function incremental<T extends CompileResult>(compile: Compiler<T>, capac
     clear() { entries.clear(); hits = misses = 0; },
     compile(code: string, id: string, options: IncrementalOptions = {}): T {
       const flags = Number(!!options.devSourceLoc) + 2 * Number(!!options.minifyCss)
-        + 4 * Number(options.optimize === false);
+        + 4 * Number(options.optimize === false) + 8 * Number(!!options.resolveImportedView);
       const previous = entries.get(id);
       const dependencies = new Map<string, Constants>();
       const resolve = (spec: string) => {
@@ -60,10 +61,21 @@ export function incremental<T extends CompileResult>(compile: Compiler<T>, capac
         }
         return dependencies.get(spec);
       };
+      const views = new Map<string, string | undefined>();
+      const resolveView: CompileOptions['resolveImportedView'] = (spec, importer, name) => {
+        const view = options.resolveImportedView?.(spec, importer, name);
+        views.set(JSON.stringify([spec, name]), JSON.stringify(view));
+        return view;
+      };
       if (previous && previous.code === code && previous.flags === flags) {
         let valid = true;
         for (const [spec, values] of previous.dependencies) {
           if (!equal(values, resolve(spec))) { valid = false; break; }
+        }
+        if (valid) for (const [key, snapshot] of previous.views) {
+          const [spec, name] = JSON.parse(key);
+          resolveView(spec, id, name);
+          if (views.get(key) !== snapshot) { valid = false; break; }
         }
         if (valid) {
           hits++;
@@ -74,11 +86,11 @@ export function incremental<T extends CompileResult>(compile: Compiler<T>, capac
       }
       misses++;
       const result = compile(code, id, new AtomicCssSheet({ minify: options.minifyCss }),
-        { ...options, resolveImportedConsts: resolve });
+        { ...options, resolveImportedConsts: resolve, resolveImportedView: options.resolveImportedView && resolveView });
       entries.delete(id);
       if ('parseError' in result && result.parseError) return result;
       if (entries.size === capacity) entries.delete(entries.keys().next().value!);
-      entries.set(id, { code, flags, dependencies, result });
+      entries.set(id, { code, flags, dependencies, views, result });
       return copy(result);
     },
   };

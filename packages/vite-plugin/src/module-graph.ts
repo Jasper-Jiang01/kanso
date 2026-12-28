@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { prepareModuleConstants, type StaticConstValue } from '@kanso/compiler';
+import { prepareModuleConstants, type StaticView, type StaticConstValue } from '@kanso/compiler';
 
 type Table = Record<string, StaticConstValue>;
 type Entry = {
@@ -59,41 +59,55 @@ export function createModuleGraph() {
       users.add(root);
     }
 
-    function visit(spec: string, from: string): Table | null {
+    const files = new Map<string, Entry>();
+    function visit<T>(spec: string, from: string, use: (entry: Entry, id: string) => T): T | undefined {
       const id = sibling(spec, from, watch);
-      if (!id) return null;
-      if (active.has(id) || active.size > 64) throw new Error('Unresolved constant graph');
-      const prior = seen.get(id);
-      if (prior) return prior;
+      if (!id) return;
+      if (active.has(id) || active.size > 64) throw new Error('Unresolved dependency graph');
       active.add(id);
       try {
-        const source = fs.readFileSync(id, 'utf8');
-        let entry = cache.get(id);
-        if (entry?.source !== source) {
-          entry = { source, evaluate: prepareModuleConstants(source, id) };
+        let entry = files.get(id);
+        if (!entry) {
+          const source = fs.readFileSync(id, 'utf8');
+          entry = cache.get(id);
+          if (entry?.source !== source) entry = { source, evaluate: prepareModuleConstants(source, id) };
+          cache.delete(id);
+          if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+          cache.set(id, entry);
+          files.set(id, entry);
         }
-        cache.delete(id);
-        if (cache.size >= 256) cache.delete(cache.keys().next().value!);
-        cache.set(id, entry);
-        let leaf = true;
-        const table = entry.leaf ?? entry.evaluate((child, importer) => {
-          leaf = false;
-          return visit(child, importer);
-        });
-        if (leaf) entry.leaf = table;
-        seen.set(id, table);
-        return table;
+        return use(entry, id);
       } finally {
         active.delete(id);
       }
     }
-    return (spec: string, from: string) => {
-      try {
-        return visit(spec, from);
-      } catch {
-        // A cycle, oversized chain or unreadable file falls back to native ESM.
-        return null;
-      }
+
+    function constants(spec: string, from: string): Table | undefined {
+      return visit(spec, from, (entry, id) => {
+        const prior = entry.leaf ?? seen.get(id);
+        if (prior) return prior;
+        let leaf = true;
+        const table = entry.evaluate((child, importer) => {
+          leaf = false;
+          return constants(child, importer);
+        });
+        if (leaf) entry.leaf = table;
+        seen.set(id, table);
+        return table;
+      });
+    }
+    function view(spec: string, from: string, name: string): StaticView | undefined {
+      return visit(spec, from, entry => entry.evaluate.view(name, constants, view));
+    }
+    // Keep failures scoped to a top-level lookup. Never publish a partially
+    // evaluated view after an unreadable file, cycle or depth limit.
+    return {
+      resolveImportedConsts(spec: string, from: string) {
+        try { return constants(spec, from); } catch { return undefined; }
+      },
+      resolveImportedView(spec: string, from: string, name: string) {
+        try { return view(spec, from, name); } catch { return undefined; }
+      },
     };
   }
 

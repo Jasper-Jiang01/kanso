@@ -1,10 +1,16 @@
+import { summarizeView } from './pure-view.js';
+import { PRIMITIVE_META } from './element.js';
+import type { StaticView } from './static-view.js';
 import { analyzeBindings, type AstNode } from './bindings.js';
 import { createConstants } from './constants.js';
 import type { CompileOptions, StaticConstValue } from './core.js';
 
 type Resolver = NonNullable<CompileOptions['resolveImportedConsts']>;
 type Values = Record<string, StaticConstValue>;
-export type ModuleEvaluator = (resolve?: Resolver) => Values;
+export interface ModuleEvaluator {
+  (resolve?: Resolver): Values;
+  view(name: string, resolve: Resolver, follow: NonNullable<CompileOptions['resolveImportedView']>): StaticView | undefined;
+}
 
 function property(values: Values | null | undefined, key: string) {
   if (values && Object.prototype.hasOwnProperty.call(values, key)) return values[key];
@@ -12,12 +18,14 @@ function property(values: Values | null | undefined, key: string) {
 }
 
 // Parse once, evaluate against a fresh dependency snapshot on each transform.
-// Keep only initializers and binding names. No module code is executed.
-export function prepareConstants(program: AstNode, id: string): ModuleEvaluator {
+// Keep candidate initializers and function bodies. Never execute module code.
+export function prepareConstants(program: AstNode, id: string, code: string): ModuleEvaluator {
   const { mutated, shadowed } = analyzeBindings(program);
   const imports = new Map<string, { source: string; name?: string }>();
   const declarations: [string, AstNode][] = [];
   const exports = new Map<string, { source?: string; name: string }>();
+  const functions = new Map<string, AstNode>();
+  const primitives = new Map<string, string>();
   const stars = new Set<string>();
   let unknownExports = false;
   for (const stmt of program.body) {
@@ -27,6 +35,7 @@ export function prepareConstants(program: AstNode, id: string): ModuleEvaluator 
       for (const sp of stmt.specifiers) {
         if (sp.importKind === 'type' || mutated.has(sp.local.name)) continue;
         const name = sp.type === 'ImportDefaultSpecifier' ? 'default' : sp.imported?.name ?? sp.imported?.value;
+        if (source === '@kanso/core' && Object.hasOwn(PRIMITIVE_META, name)) primitives.set(sp.local.name, name);
         imports.set(sp.local.name, { source, name });
       }
       continue;
@@ -38,8 +47,13 @@ export function prepareConstants(program: AstNode, id: string): ModuleEvaluator 
       continue;
     }
     if (stmt.type === 'ExportDefaultDeclaration') {
-      declarations.push(['default', stmt.declaration]);
-      exports.set('default', { name: 'default' });
+      const value = stmt.declaration;
+      const local = value.type === 'Identifier' ? value.name : 'default';
+      if (local === 'default') {
+        functions.set(local, value);
+        declarations.push([local, value]);
+      }
+      exports.set('default', { name: local });
       continue;
     }
     const named = stmt.type === 'ExportNamedDeclaration';
@@ -60,16 +74,22 @@ export function prepareConstants(program: AstNode, id: string): ModuleEvaluator 
         }
         const name = d.id.name;
         if (named) exports.set(name, { name });
-        if (decl.kind === 'const' && !mutated.has(name) && d.init) declarations.push([name, d.init]);
+        if (decl.kind === 'const' && !mutated.has(name) && d.init) {
+          declarations.push([name, d.init]);
+          if (d.init.type === 'ArrowFunctionExpression' || d.init.type === 'FunctionExpression') functions.set(name, d.init);
+        }
       }
+    } else if (decl?.type === 'FunctionDeclaration' && decl.id) {
+      const name = decl.id.name;
+      if (!mutated.has(name)) functions.set(name, decl);
+      if (named) exports.set(name, { name });
     } else if (named && decl) {
       // Classes, enums and functions can shadow a star without being foldable.
       unknownExports = true;
     }
   }
 
-  return resolve => {
-    const result: Values = Object.create(null);
+  function environment(resolve?: Resolver) {
     const locals = new Map<string, StaticConstValue>();
     const dependencies = new Map<string, Values | null | undefined>();
     function load(source: string) {
@@ -82,11 +102,17 @@ export function prepareConstants(program: AstNode, id: string): ModuleEvaluator 
       const values = load(ref.source);
       return ref.name === undefined ? values ?? undefined : property(values, ref.name);
     }
-    const { extractStaticConstNode } = createConstants(locals, shadowed, imported);
+    const constants = createConstants(locals, shadowed, imported);
     for (const [name, init] of declarations) {
-      const value = extractStaticConstNode(init);
+      const value = constants.extractStaticConstNode(init);
       if (value !== undefined) locals.set(name, value);
     }
+    return { constants, locals, imported, load };
+  }
+
+  function evaluate(resolve?: Resolver): Values {
+    const { locals, imported, load } = environment(resolve);
+    const result: Values = Object.create(null);
     for (const [key, { source, name }] of exports) {
       const value = source !== undefined ? property(load(source), name) : locals.get(name) ?? imported(name);
       if (value !== undefined) result[key] = value;
@@ -100,5 +126,19 @@ export function prepareConstants(program: AstNode, id: string): ModuleEvaluator 
       }
     }
     return result;
+  }
+  const view: ModuleEvaluator['view'] = (key, resolve, follow) => {
+    const entry = exports.get(key);
+    if (!entry) {
+      if (key !== 'default' && !unknownExports && stars.size === 1) return follow(stars.values().next().value!, id, key);
+      return undefined;
+    }
+    if (entry.source) return follow(entry.source, id, entry.name);
+    const ref = imports.get(entry.name);
+    if (ref?.name) return follow(ref.source, id, ref.name);
+    const fn = functions.get(entry.name);
+    if (!fn || mutated.has(entry.name) || (fn.id && mutated.has(fn.id.name)) || !primitives.size) return undefined;
+    return summarizeView(fn, code, id, primitives, shadowed, environment(resolve).constants);
   };
+  return Object.assign(evaluate, { view });
 }

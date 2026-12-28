@@ -61,7 +61,7 @@ function buildModelHmrRelay(bindingNames: string[], isMountEntry: boolean): stri
   return `\n${lines.join('\n')}\n`;
 }
 
-export function kansoPlugin(): Plugin {
+export function kansoPlugin({ inlineViews = true }: { inlineViews?: boolean } = {}): Plugin {
   const sheet = new AtomicCssSheet();
   const emittedKeys = new Set<string>();
   const cssChunks = new Map<string, string>();
@@ -169,10 +169,11 @@ export function kansoPlugin(): Plugin {
 
       // In serve mode, compile each file into its own deterministic sheet so HMR re-transforms
       // never orphan shared atomic CSS rules (`_row`, `_box`, etc.) owned by that module!
-      const resolveImportedConsts = graph.resolver(cleanId);
+      const graphResolvers = graph.resolver(cleanId);
+      const resolvers = inlineViews ? graphResolvers : { resolveImportedConsts: graphResolvers.resolveImportedConsts };
       const result = isServe
-        ? compiler.compile(code, cleanId, { devSourceLoc: true, resolveImportedConsts })
-        : compileKanso(code, cleanId, sheet, { resolveImportedConsts });
+        ? compiler.compile(code, cleanId, { devSourceLoc: true, ...resolvers })
+        : compileKanso(code, cleanId, sheet, resolvers);
       if (isServe && result.transformed) {
         for (const [cls, body] of result.rules) {
           sheet.addRaw(cls, body);

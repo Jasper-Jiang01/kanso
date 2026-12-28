@@ -365,6 +365,8 @@ pnpm bench:incremental ../baseline # Paired compilation, Vite and SSR timings
 pnpm bench:modules ../baseline
 pnpm perf:check --baseline ../baseline --out performance.json
 pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm bench:browser --baseline ../baseline --out browser-performance.json
+pnpm bench:http --baseline ../baseline --levels 1,32,128 --out ssr-http.json
 pnpm test:browser                  # Run the real browser suite after pnpm build
 ```
 

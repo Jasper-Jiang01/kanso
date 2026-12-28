@@ -11,7 +11,7 @@
     "dev:taobao": "pnpm --filter @kanso/taobao dev",
     "dev:vivo": "pnpm --filter @kanso/vivo dev",
     "test": "vitest run",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p scripts/fixtures/views",
     "size": "node scripts/measure-size.mjs",
     "bench": "node scripts/benchmark.mjs",
     "bench:list": "node scripts/benchmark-list.mjs",
@@ -19,8 +19,10 @@
     "bench:compiler": "node scripts/benchmark-compiler.mjs",
     "bench:incremental": "node scripts/benchmark-incremental.mjs",
     "bench:modules": "node scripts/benchmark-modules.mjs",
+    "bench:browser": "node scripts/benchmark-browser.mjs",
+    "bench:http": "node scripts/benchmark-http.mjs",
     "perf:check": "node scripts/performance-gate.mjs",
-    "test:perf": "node --test scripts/performance-policy.test.mjs"
+    "test:perf": "node --test scripts/performance-policy.test.mjs scripts/http-policy.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",
