@@ -5,7 +5,7 @@
 <br />
 
 [![CI](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml/badge.svg)](https://github.com/Jasper-Jiang01/kanso/actions/workflows/ci.yml)
-![Core Runtime](https://img.shields.io/badge/core%20runtime-2.99%20KB%20gzip-10b981)
+![Core Runtime](https://img.shields.io/badge/core%20runtime-2.93%20KiB%20gzip-10b981)
 ![Compiler](https://img.shields.io/badge/compiler-Rust%20Oxc%20AOT-6366f1)
 ![Zero JSX](https://img.shields.io/badge/syntax-100%25%20Pure%20TypeScript-3b82f6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](./LICENSE)
@@ -23,7 +23,7 @@ For 30 years, mainstream frontend frameworks (React, Vue, Angular) have shared t
 2. **State Trapped Inside the UI Tree**: Storing business state inside view functions that re-execute on every change — spawning `useState` / `useMemo` / `useCallback` / `useEffect` dependency arrays, stale closures, and `<Context.Provider>` wrapper hell.
 3. **Runtime Paying for the Compiler**: Shipping 40 KB+ of Virtual DOM diffing, fiber schedulers, and synthetic event systems to users' browsers.
 
-**Kanso (简素)** takes a radically different path. It combines **Python's conversational readability**, **SwiftUI's spatial composition**, a **detached Push-Pull Signal State Graph**, and **Rust `oxc-parser` Ahead-of-Time (AOT) static evaporation** into a **`2.99 KB` gzipped** core runtime.
+**Kanso (简素)** takes a radically different path. It combines **Python's conversational readability**, **SwiftUI's spatial composition**, a **detached Push-Pull Signal State Graph**, and **Rust `oxc-parser` Ahead-of-Time (AOT) static evaporation** into a **`2.93 KiB` gzipped** core runtime.
 
 ---
 
@@ -43,7 +43,7 @@ export const TodoStore = model({
     { id: 2, title: 'Keep core runtime under 3 KB gzipped', done: false, originHours: 5 },
   ],
 
-  get remaining() {
+  get remaining(): number {
     return this.items.filter((i) => !i.done).length;
   },
 
@@ -57,7 +57,7 @@ export const TodoStore = model({
     this.draft = '';
   },
   toggle(id: number) {
-    // Lazy Deep Proxy updates only the exact leaf Signal in O(1)!
+    // Finding the row scans the array. Updating done skips keyed reconciliation.
     const hit = this.items.find((i) => i.id === id);
     if (hit) hit.done = !hit.done;
   },
@@ -119,7 +119,7 @@ Implementing an input-driven async search without race conditions, memory leaks,
 <table>
 <tr>
 <th width="50%">React (~42 KB gzipped · JSX + CSS + useEffect)</th>
-<th width="50%">Kanso (2.98 KB gzipped · 100% Pure TypeScript)</th>
+<th width="50%">Kanso (2.93 KiB gzipped · 100% Pure TypeScript)</th>
 </tr>
 <tr>
 <td>
@@ -222,7 +222,7 @@ flowchart LR
     OXC --> WALK["Pre-Resolved O(1) _walk() Slot Pointers"]
   end
 
-  subgraph Run["Runtime · @kanso/core/runtime (2.99 KB gzip)"]
+  subgraph Run["Runtime · @kanso/core/runtime (2.93 KiB gzip)"]
     MODEL["Detached State Graph · model()"] -->|"Push-Pull Glitch-Free Signals"| SLOTS["Surgical Text / Attr / LIS List Patch"]
     TPL -->|"cloneNode(true)"| DOM["Persistent Native DOM"]
     WALK --> SLOTS
@@ -237,17 +237,17 @@ flowchart LR
 * **0-Arg Sub-View `<template>` Fusion & Cross-Module Constant Folding**: Pure 0-arg helper views (`const BrandHeader = () => Row(...)`) and imported immutable constants (`Svg(ICONS.logo)`, `Picture(HERO.desktop, { mobile: HERO.mobile })`) are statically folded directly into `<template>` HTML strings at compile time with zero dynamic slot bindings.
 
 ### 2. State-Graph First, View-as-Projection (Zero Hooks, Zero `<Provider>` Hell)
-* **Flat Python-Style `model({...})` with Lazy Deep Proxy & Validation**: Plain properties and nested objects/arrays become lazy leaf Signals (`this.items.push(...)` and `this.items[0].done = true` work directly in $O(1)$ without shallow-copy boilerplate!); native `get` getters become lazy memoized Push-Pull derivations; `.validate({ field: (v) => ... })` attaches reactive form validation (`errors`, `isValid`, `errorOf`, `touch`); `.resource()` manages async fetching with automatic `AbortSignal` cancellation; `.persist('key')` syncs with `localStorage`.
+* **Flat Python-Style `model({...})` with Lazy Deep Proxy & Validation**: Plain properties and nested objects/arrays become lazy leaf Signals (`this.items.push(...)` and `this.items[0].done = true` support direct mutation. Non-key field edits skip list reconciliation when membership and ordering are unchanged.); native `get` getters become lazy memoized Push-Pull derivations; `.validate({ field: (v) => ... })` attaches reactive form validation (`errors`, `isValid`, `errorOf`, `touch`); `.resource()` manages async fetching with automatic `AbortSignal` cancellation; `.persist('key')` syncs with `localStorage`.
 * **Views Run Strictly Once**: No re-rendering functions, no `useEffect` loops, no stale closures, and **100% state-preserving HMR** out of the box.
 * **Same API for Global & Component-Local State**: Export `const Store = model({...})` for shared state, or call `const local = Draft.create()` inside any view function for isolated per-instance state. Share scoped dependencies via `createToken / provide / inject` on the `Owner` tree with **zero `<Provider>` wrapper tags**.
 
 ### 3. Platform-First Native Ergonomics & `@kanso/ui` Headless Suite
 * **Universal `.use(directive, options?)` Ecosystem Bridge**: Connect any vanilla DOM library (ECharts, Canvas 2D, Monaco, WebGL, IntersectionObserver) directly to Kanso's reactive Signal graph and `Owner` disposal lifecycle with zero wrapper components.
-* **Official `@kanso/ui` Headless & Spatial Primitives (`4.72 KB` gzip, tree-shakeable)**: WAI-ARIA keyboard-navigable `Tabs`, native top-layer slide-over `Drawer`, searchable `Combobox`, `Tooltip`, drag-and-drop `SortableList`, 100k-row variable-height Fenwick-tree `DynamicVirtualList`, and HiDPI Canvas `sparklineDirective`.
+* **Official `@kanso/ui` Headless & Spatial Primitives (`4.74 KiB` gzip, tree-shakeable)**: WAI-ARIA keyboard-navigable `Tabs`, native top-layer slide-over `Drawer`, searchable `Combobox`, `Tooltip`, drag-and-drop `SortableList`, 100k-row variable-height Fenwick-tree `DynamicVirtualList`, and HiDPI Canvas `sparklineDirective`.
 * **DevTools Visual Source Inspector**: `Alt+Click` any live DOM node (or toggle `🎯 Pick` in `@kanso/devtools`) to trace its exact `.ts` source file & line (`data-k-loc`) alongside Time-Travel state snapshots.
 
 ### 4. Zero-Dependency Out-of-Order Streaming Edge SSR & In-Place Hydration (`@kanso/ssr`)
-* Renders on Node.js, Cloudflare Workers, Deno, or Bun at **~80,000 pages/sec** with zero `jsdom`/`happy-dom` dependencies, `AsyncLocalStorage` request isolation (`renderSSRAsync`), and **Out-of-Order Async Streaming (`AsyncBoundary` + `renderToStreamAsync`)** that flushes fast async chunks immediately without head-of-line blocking.
+* Each SSR request owns its document, effect queue and theme. `renderSSRAsync` and `renderToStreamAsync` run without installing DOM globals. For custom nodes use `RawHTML(doc => doc.createTextNode('hello'))` inside the render. Create mutable models per request. `AsyncBoundary` can stream completed chunks out of order.
 * **Non-Destructive In-Place Island Hydration (`Island` / `hydrateIslands`)**: Adopts existing server DOM nodes in place (preserving element identity, input focus, and replaying capture-phase clicks before JS finishes loading).
 
 ---
@@ -282,22 +282,26 @@ Pixel-and-interaction 1:1 recreation of `vivo.com.cn` featuring sticky transluce
 pnpm dev:vivo
 ```
 
+The [interactive store example](examples/vivo/shop/README.md) runs at [/shop/](http://localhost:5198/shop/) on the same dev server. It includes local product images, search, SKU selection, cart persistence, simulated checkout and three-browser tests.
+
 ---
 
 ## Verified Bundle Sizes & Benchmarks
 
 ### Production Bundle Budgets (`pnpm size`, enforced in CI)
 
+[Size and performance checks](scripts/PERFORMANCE.md) cover library entries, named imports, the generated Widget and the demo. Measurements below use Node 22.
+
 | Package / Entry | Responsibility | Gzip | Brotli |
 | :--- | :--- | ---: | ---: |
-| **`@kanso/core/runtime`** | **AOT target core runtime (Zero-alloc Push-Pull Signals, click delegation, LIS `List`, IME guard)** | **2.99 KB** | **2.74 KB** |
-| `@kanso/core/model` | Detached flat State Graph, Lazy Deep Proxy, `.validate()`, `AbortSignal` `$resource` & `.persist()` | **2.81 KB** | **2.60 KB** |
-| `@kanso/core/virtual` | 100,000-row modulo-pooled fixed-height virtual scroller (`VirtualList`) | **0.99 KB** | **0.89 KB** |
-| `@kanso/ui` | Headless & spatial UI suite (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick `DynamicVirtualList`) | **4.72 KB** | **4.24 KB** |
-| `@kanso/router` | Type-safe signal router (`:params` inference, `lazy`, `preload`, View Transitions) | **1.90 KB** | **1.70 KB** |
-| `@kanso/devtools` | Live State-Graph HUD + `Alt+Click` visual source inspector + Time-Travel rollback | **2.90 KB** | **2.49 KB** |
-| `@kanso/testing` | Headless `testModel` harness & zero-`act()` `mountTest` DOM harness | **0.88 KB** | **0.75 KB** |
-| `@kanso/ssr` | Zero-dep server renderer, out-of-order `renderToStreamAsync` & in-place `Island` hydration | **5.04 KB** | **4.56 KB** |
+| **`@kanso/core/runtime`** | **AOT target core runtime (Zero-alloc Push-Pull Signals, click delegation, LIS `List`, IME guard)** | **3,005 B** | **2,749 B** |
+| `@kanso/core/model` | Detached flat State Graph, Lazy Deep Proxy, `.validate()`, `AbortSignal` `$resource` & `.persist()` | **2,968 B** | **2,745 B** |
+| `@kanso/core/virtual` | 100,000-row modulo-pooled fixed-height virtual scroller (`VirtualList`) | **1,028 B** | **921 B** |
+| `@kanso/ui` | Headless & spatial UI suite (`Tabs`, `Drawer`, `Combobox`, `Tooltip`, `SortableList`, Fenwick `DynamicVirtualList`) | **4,851 B** | **4,379 B** |
+| `@kanso/router` | Type-safe signal router (`:params` inference, `lazy`, `preload`, View Transitions) | **1,989 B** | **1,785 B** |
+| `@kanso/devtools` | Live State-Graph HUD + `Alt+Click` visual source inspector + Time-Travel rollback | **2,969 B** | **2,547 B** |
+| `@kanso/testing` | Headless `testModel` harness & zero-`act()` `mountTest` DOM harness | **897 B** | **765 B** |
+| `@kanso/ssr` | Zero-dep server renderer, out-of-order `renderToStreamAsync` & in-place `Island` hydration | **5,228 B** | **4,711 B** |
 
 ### Reproducible Architecture Benchmarks (`pnpm bench`, Node v26)
 
@@ -307,7 +311,7 @@ pnpm dev:vivo
 | **Diamond Signal Propagation (100,000 sync flushes)** | **5,180,000+ ops/sec** (~0.19 µs/op) | Zero-allocation cursor-tracked dependency verification on `A → B, C → D` |
 | **100,000-Row `VirtualList` Initial Mount** | **1.97 ms** (14 pooled DOM rows) | Modulo-recycled slot pool + GPU `translateY` |
 | **100,000-Row `VirtualList` Deep Scroll Frame** | **74.9 µs / frame** | < 1% of a 120Hz frame budget (8.33 ms) |
-| **Single-Row $O(1)$ Patch (inside 1,000-row list)** | **69.4 µs / update** | Per-row `ReactiveItem<T>` proxy bypasses list diffing |
+| **Non-key field edit (100 / 1,000 / 10,000 rows)** | **0 key reads, 1 text write** | `pnpm bench:list` mutates one indexed model field. The array copy and replacement case in `pnpm bench` includes reconciliation. |
 | **1,000-Row LIS Full Reverse** | **3.88 ms** | 100% DOM node reuse via Longest Increasing Subsequence |
 | **`@kanso/ssr` Server `renderToString`** | **79,600+ pages/sec** (12.6 µs/page) | Lightweight server DOM without `jsdom` |
 
@@ -316,7 +320,7 @@ pnpm dev:vivo
 ## Where Kanso Shines (and Honest Trade-Offs)
 
 ### 3 Zero-Rewrite Ways to Adopt Kanso
-1. **Embedded `< 3 KB` Widgets & Browser Extensions (`--template widget`)**: Compile any Kanso view via `defineElement('my-widget', MyView)` into a standard Web Component and drop it directly into an existing **React, Vue, Angular, or static HTML** page with zero CSS collisions and no 40 KB runtime tax.
+1. **Embedded Widgets & Browser Extensions (`--template widget`)**: Compile any Kanso view via `defineElement('my-widget', MyView)` into a standard Web Component and drop it directly into an existing **React, Vue, Angular, or static HTML** page with zero CSS collisions and no 40 KB runtime tax.
 2. **High-Frequency Dashboards & 100k-Row Tables**: Use Kanso for latency-critical views where VDOM diffing drops frames — live financial tickers (`69.7 µs` patch), streaming AI UIs, and `VirtualList` (`14` pooled DOM nodes for `100,000` rows).
 3. **Greenfield Pure-TS SPAs & Edge Islands (`--template spa` / `--template ssr`)**: Build full apps with one unified language (`.ts`), headless testable `model()` state graphs, and `~80,000 pages/sec` zero-dependency SSR.
 
@@ -331,11 +335,11 @@ pnpm dev:vivo
 
 ### Scaffold a New Project (`create-kanso`)
 
-Start greenfield or embed a `< 3 KB` Kanso widget inside an existing React/Vue codebase today:
+Start greenfield or embed a Kanso widget inside an existing React/Vue codebase today:
 
 ```bash
 npx create-kanso my-app --template spa       # Full SPA + Router + DevTools Time-Travel
-npx create-kanso my-widget --template widget # < 3 KB Web Component embeddable in React / Vue / HTML
+npx create-kanso my-widget --template widget # Web Component embeddable in React / Vue / HTML
 npx create-kanso my-edge --template ssr      # Streaming Edge SSR + Non-Destructive In-Place Islands
 ```
 
@@ -352,10 +356,23 @@ pnpm --filter @kanso/flowboard dev # Launch FlowBoard Agile SaaS Workspace (http
 pnpm --filter @kanso/taobao dev    # Launch Taobao Storefront Showcase (http://localhost:5188)
 pnpm dev                           # Launch VDOM vs Kanso Arena & 100k VirtualList Workbench
 
-pnpm test                          # Run all 60 unit, compiler, UI, router, SSR, HMR & harness tests
+pnpm build                         # Build workspace packages and examples
+pnpm test                          # Run all unit, compiler, UI, router, SSR, HMR & harness tests
 pnpm size                          # Verify < 3 KB runtime & < 2 KB router gzip budgets
 pnpm bench                         # Run reproducible benchmark suite
+pnpm bench:list                    # Field mutation timing and key, binding and DOM counts
+pnpm bench:compiler                # Warm compile times across the example corpus
+pnpm bench:compiler ../baseline    # Optional comparison with another built checkout
+pnpm bench:incremental ../baseline # Paired compilation, Vite and SSR timings
+pnpm bench:modules ../baseline
+pnpm perf:check --baseline ../baseline --out performance.json
+pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm bench:browser --baseline ../baseline --out browser-performance.json
+pnpm bench:http --baseline ../baseline --levels 1,32,128 --out ssr-http.json
+pnpm test:browser                  # Run the real browser suite after pnpm build
 ```
+
+The [compiler pipeline](packages/compiler/IR.md) describes the IR, execution order and regression checks.
 
 ---
 

@@ -114,6 +114,10 @@ export class SSRComment extends SSRNode {
 }
 
 export class SSRFragment extends SSRNode {
+  readonly nodeType = 11;
+  append(...nodes: SSRNode[]) {
+    for (const node of nodes) this.appendChild(node);
+  }
   override cloneNode(deep = false): SSRFragment {
     const f = new SSRFragment();
     if (deep) for (const c of this.childNodes) f.appendChild(c.cloneNode(true));
@@ -380,6 +384,7 @@ export function createSSRDocument() {
   (documentElement as unknown as { dataset: Record<string, string> }).dataset = {};
 
   return {
+    _kansoStyles: new Map<string, string>(),
     head,
     body,
     documentElement,

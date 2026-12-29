@@ -43,6 +43,7 @@ export {
 export {
   Dialog,
   Popover,
+  _nextId,
   type DialogOptions,
   type PopoverOptions,
 } from './overlay.js';

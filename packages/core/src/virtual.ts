@@ -1,4 +1,5 @@
 import {
+  _host,
   batch,
   createChildOwner,
   createEffect,
@@ -36,11 +37,11 @@ interface PoolSlot<T> {
 
 function toNodeList(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof DocumentFragment) return [...v.childNodes];
-  if (v instanceof Node) return [v];
+  if (v instanceof _host().DocumentFragment) return [...v.childNodes];
+  if (v instanceof _host().Node) return [v];
   if (Array.isArray(v)) return v.flatMap(toNodeList);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodeList(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 /**
@@ -56,14 +57,14 @@ export function VirtualList<T>(opts: VirtualListOptions<T>): RenderableObject {
       const viewH = opts.height;
       const maxVisibleSlots = Math.ceil(viewH / rowH) + overscan * 2 + 1;
 
-      const viewport = document.createElement('div');
+      const viewport = _host().document.createElement('div');
       viewport.className = 'k-vlist';
       viewport.style.height = `${viewH}px`;
       viewport.style.overflowY = 'auto';
       viewport.style.position = 'relative';
       viewport.style.willChange = 'transform';
 
-      const runway = document.createElement('div');
+      const runway = _host().document.createElement('div');
       runway.style.position = 'relative';
       runway.style.width = '100%';
       viewport.appendChild(runway);
@@ -81,7 +82,7 @@ export function VirtualList<T>(opts: VirtualListOptions<T>): RenderableObject {
           const owner = createChildOwner();
           const itemSig = createSignal(initialItem);
           const indexSig = createSignal(dataIdx);
-          const wrapper = document.createElement('div');
+          const wrapper = _host().document.createElement('div');
           wrapper.style.position = 'absolute';
           wrapper.style.top = '0';
           wrapper.style.left = '0';

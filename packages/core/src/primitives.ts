@@ -1,4 +1,5 @@
-import { createEffect } from './signal.js';
+import { injectRuntimeRule } from './runtime-css.js';
+import { _host, createEffect } from './signal.js';
 import {
   List,
   Match,
@@ -120,19 +121,6 @@ function formatCssPropValue(prop: string, val: string | number): string {
     return `${val}px`;
   }
   return String(val);
-}
-
-const runtimeInjectedRules = new Set<string>();
-function injectRuntimeRule(key: string, cssRule: string): void {
-  if (typeof document === 'undefined' || runtimeInjectedRules.has(key)) return;
-  runtimeInjectedRules.add(key);
-  let styleEl = document.head.querySelector('style[data-kanso-runtime]') as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = document.createElement('style');
-    styleEl.dataset.kansoRuntime = 'true';
-    document.head.appendChild(styleEl);
-  }
-  styleEl.appendChild(document.createTextNode(`${cssRule}\n`));
 }
 
 function tok(v: string): string {
@@ -646,6 +634,7 @@ export class ViewBuilder implements RenderableObject {
 
   // Uncompiled runtime fallback DOM creation (supports in-place SSR DOM adoption!)
   [RENDER_SYMBOL](): Node {
+    const { document, HTMLElement, Node } = _host();
     const candidate = _getH();
     const adopting =
       candidate instanceof HTMLElement && candidate.tagName.toLowerCase() === this._tag;
@@ -1261,7 +1250,7 @@ function isLayoutOpts(v: unknown): v is LayoutOptions {
     typeof v === 'object' &&
     v !== null &&
     !(RENDER_SYMBOL in v) &&
-    !(v instanceof Node) &&
+    !(_host().Node && v instanceof _host().Node) &&
     !Array.isArray(v)
   );
 }

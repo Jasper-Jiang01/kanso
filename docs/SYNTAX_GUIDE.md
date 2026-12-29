@@ -685,7 +685,7 @@ export const router = createRouter({
 
 #### 服务端渲染与乱序流式水合（`@kanso/ssr`）
 
-- `renderToString` / `renderSSR` / `renderSSRAsync`：无 `jsdom` 依赖的高吞吐服务端渲染，基于 `AsyncLocalStorage` 隔离并发请求上下文。
+- `renderToString`、`renderSSR` 和 `renderSSRAsync` 通过请求所属的 Owner 隔离 DOM 和响应式任务。SSR 不向 `globalThis` 写入 DOM。跨端自定义节点通过 `RawHTML(doc => doc.createElement('div'))` 获取当前文档。请为每个请求创建独立的可变模型。
 - `AsyncBoundary` + `renderToStreamAsync`：Web 标准 `ReadableStream` 乱序异步流式 SSR，首包立即输出同步骨架，各异步边界按实际完成先后独立推送 `<template>` 替换块，消除慢接口队头阻塞。
 - `Island` + `hydrateIslands`：支持 `eager`、`visible`、`interaction` 三种水合策略的原地无损 DOM 领养（不重建已有节点、不丢失焦点）。
 

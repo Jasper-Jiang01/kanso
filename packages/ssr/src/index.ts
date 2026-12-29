@@ -4,9 +4,12 @@ import {
   _hyd,
   batch,
   createEffect,
-  createRoot,
   createSignal,
-  flushSync,
+  _host,
+  createChildOwner,
+  disposeOwner,
+  runWithOwner,
+  type Owner,
   mount,
   provide,
   type ContextToken,
@@ -15,11 +18,9 @@ import {
   type Resource,
 } from '@kanso/core';
 import {
-  SSRComment,
   SSRElement,
   SSRFragment,
   SSRNode,
-  SSRText,
   createSSRDocument,
 } from './server-dom.js';
 
@@ -38,12 +39,8 @@ export interface RenderSSROptions {
   timeoutMs?: number;
 }
 
-interface AsyncStoreLike<T> {
-  run<R>(store: T, fn: () => R): R;
-  getStore(): T | undefined;
-}
-
 interface StreamDocContext {
+  onClose: (cleanup: () => void) => void;
   seq: number;
   register: (id: string, task: Promise<() => Renderable>) => void;
 }
@@ -51,135 +48,6 @@ interface StreamDocContext {
 type SSRDocInstance = ReturnType<typeof createSSRDocument> & {
   _streamCtx?: StreamDocContext;
 };
-
-// Per-request isolated SSRDocument storage (prevents concurrent async SSR cross-request clobbering
-// while remaining 100% browser-bundle & Edge safe with zero static `node:` imports)
-let docStorage: AsyncStoreLike<SSRDocInstance> | null = null;
-let syncActiveDoc: SSRDocInstance | null = null;
-
-async function ensureAsyncDocStorage(): Promise<AsyncStoreLike<SSRDocInstance> | null> {
-  if (docStorage) return docStorage;
-  try {
-    const dynImport = new Function('m', 'return import(m)') as (m: string) => Promise<{
-      AsyncLocalStorage?: new <T>() => AsyncStoreLike<T>;
-    }>;
-    const mod = await dynImport('node:async_hooks');
-    if (mod?.AsyncLocalStorage) {
-      docStorage = new mod.AsyncLocalStorage();
-    }
-  } catch {
-    docStorage = null;
-  }
-  return docStorage;
-}
-
-let activeSSRCount = 0;
-let savedGlobals: {
-  document: unknown;
-  Node: unknown;
-  DocumentFragment: unknown;
-  Element: unknown;
-  HTMLElement: unknown;
-  Text: unknown;
-  Comment: unknown;
-} | null = null;
-
-function enterSSRGlobals(fallbackDoc: ReturnType<typeof createSSRDocument>): () => void {
-  const g = globalThis as Record<string, unknown>;
-  if (activeSSRCount === 0) {
-    const origDoc = g.document as Record<string, unknown> | undefined;
-    const OrigNode = g.Node as Function | undefined;
-    savedGlobals = {
-      document: g.document,
-      Node: g.Node,
-      DocumentFragment: g.DocumentFragment,
-      Element: g.Element,
-      HTMLElement: g.HTMLElement,
-      Text: g.Text,
-      Comment: g.Comment,
-    };
-
-    const docProxy = new Proxy(fallbackDoc as unknown as Record<string, unknown>, {
-      get(_target, prop) {
-        const currentDoc = docStorage?.getStore() ?? syncActiveDoc;
-        const active =
-          (currentDoc as unknown as Record<string, unknown> | null) ??
-          origDoc ??
-          (fallbackDoc as unknown as Record<string, unknown>);
-        const val = active[prop as string];
-        return typeof val === 'function' ? val.bind(active) : val;
-      },
-    });
-
-    class DualNode extends SSRNode {
-      static override [Symbol.hasInstance](instance: unknown): boolean {
-        if (!instance || typeof instance !== 'object') return false;
-        if (Object.prototype.isPrototypeOf.call(SSRNode.prototype, instance)) return true;
-        return OrigNode ? OrigNode[Symbol.hasInstance](instance) : false;
-      }
-    }
-
-    g.document = docProxy;
-    g.Node = DualNode;
-    g.DocumentFragment = SSRFragment;
-    g.Element = SSRElement;
-    g.HTMLElement = SSRElement;
-    g.Text = SSRText;
-    g.Comment = SSRComment;
-  }
-  activeSSRCount++;
-
-  let exited = false;
-  return () => {
-    if (exited) return;
-    exited = true;
-    if (--activeSSRCount === 0 && savedGlobals) {
-      g.document = savedGlobals.document;
-      g.Node = savedGlobals.Node;
-      g.DocumentFragment = savedGlobals.DocumentFragment;
-      g.Element = savedGlobals.Element;
-      g.HTMLElement = savedGlobals.HTMLElement;
-      g.Text = savedGlobals.Text;
-      g.Comment = savedGlobals.Comment;
-      savedGlobals = null;
-    }
-  };
-}
-
-function withServerDOM<T>(fn: (doc: ReturnType<typeof createSSRDocument>) => T): T {
-  const ssrDoc = createSSRDocument();
-  const prevSync = syncActiveDoc;
-  syncActiveDoc = ssrDoc;
-  const exit = enterSSRGlobals(ssrDoc);
-  try {
-    return docStorage ? docStorage.run(ssrDoc, () => fn(ssrDoc)) : fn(ssrDoc);
-  } finally {
-    syncActiveDoc = prevSync;
-    exit();
-  }
-}
-
-async function withServerDOMAsync<T>(
-  fn: (doc: ReturnType<typeof createSSRDocument>) => Promise<T>
-): Promise<T> {
-  const store = await ensureAsyncDocStorage();
-  const ssrDoc = createSSRDocument();
-  const exit = enterSSRGlobals(ssrDoc);
-  try {
-    if (store) {
-      return await store.run(ssrDoc, () => fn(ssrDoc));
-    }
-    const prevSync = syncActiveDoc;
-    syncActiveDoc = ssrDoc;
-    try {
-      return await fn(ssrDoc);
-    } finally {
-      syncActiveDoc = prevSync;
-    }
-  } finally {
-    exit();
-  }
-}
 
 // Safely serialize state JSON preventing </script> XSS breakouts
 export function serializeState(data: Record<string, unknown>): string {
@@ -233,41 +101,113 @@ export function hydrateModels(
   });
 }
 
+// Effects run with their original Owner even when an unrelated task resolves a
+// resource. Neither the document nor its work queue is installed on globalThis.
 function mountIntoSSRDoc(
-  doc: ReturnType<typeof createSSRDocument>,
   viewInput: Renderable | (() => Renderable),
-  bindings?: ScopedBinding[]
-): { container: SSRElement; dispose: () => void } {
-  const container = doc.createElement('div') as SSRElement;
-  let dispose!: () => void;
-  createRoot((d) => {
-    dispose = d;
-    if (bindings) {
-      for (const [token, val] of bindings) {
-        provide(token, val);
-      }
+  bindings?: ScopedBinding[],
+  stream?: StreamDocContext,
+  doc: SSRDocInstance = createSSRDocument()
+) {
+  doc._streamCtx = stream;
+  const container = doc.createElement('div');
+  const owner = createChildOwner(null);
+  const pending: Array<() => void> = [];
+  let notify: (() => void) | undefined;
+  owner.host = {
+    document: doc, Node: SSRNode, HTMLElement: SSRElement, DocumentFragment: SSRFragment,
+    schedule(run: () => void) {
+      if (!owner.z && pending.push(run) === 1 && notify) queueMicrotask(notify);
+    },
+  } as unknown as Owner['host'];
+
+  function flush() {
+    let cursor = 0;
+    for (let round = 0; cursor < pending.length; round++) {
+      if (round === 1000) throw new Error('effect loop');
+      const end = pending.length;
+      while (cursor < end) pending[cursor++]();
     }
-    const v = typeof viewInput === 'function' ? viewInput() : viewInput;
-    const appendRenderable = (item: Renderable) => {
-      if (item == null || typeof item === 'boolean') return;
-      if (Array.isArray(item)) {
-        for (const sub of item) appendRenderable(sub);
-        return;
+    pending.length = 0;
+  }
+
+  function dispose() {
+    notify = undefined;
+    pending.length = 0;
+    doc._streamCtx = undefined;
+    runWithOwner(owner, () => disposeOwner(owner));
+  }
+
+  function wait(resources: Resource<unknown>[], timeoutMs: number) {
+    return new Promise<void>((resolve, reject) => {
+      let ready = false;
+      const timer = setTimeout(finish, timeoutMs);
+      function finish() {
+        clearTimeout(timer);
+        notify = undefined;
+        resolve();
       }
-      if (item instanceof SSRNode) {
-        container.appendChild(item);
-        return;
+      notify = () => {
+        if (!notify) return;
+        try {
+          runWithOwner(owner, flush);
+          if (ready) finish();
+        } catch (error) {
+          clearTimeout(timer);
+          notify = undefined;
+          reject(error);
+        }
+      };
+      try {
+        runWithOwner(owner, () => createEffect(() => {
+          ready = resources.every(r => r.status !== 'loading');
+        }));
+        if (ready || pending.length) queueMicrotask(notify);
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
       }
-      if (typeof item === 'object' && RENDER_SYMBOL in item) {
-        appendRenderable((item as RenderableObject)[RENDER_SYMBOL]());
-        return;
+    });
+  }
+
+  try {
+    runWithOwner(owner, () => {
+      if (bindings) {
+        for (const [token, val] of bindings) {
+          provide(token, val);
+        }
       }
-      container.appendChild(doc.createTextNode(String(item)));
+      const v = typeof viewInput === 'function' ? viewInput() : viewInput;
+      const appendRenderable = (item: Renderable) => {
+        if (item == null || typeof item === 'boolean') return;
+        if (Array.isArray(item)) {
+          for (const sub of item) appendRenderable(sub);
+          return;
+        }
+        if (item instanceof SSRNode) {
+          container.appendChild(item);
+          return;
+        }
+        if (typeof item === 'object' && RENDER_SYMBOL in item) {
+          appendRenderable((item as RenderableObject)[RENDER_SYMBOL]());
+          return;
+        }
+        container.appendChild(doc.createTextNode(String(item)));
+      };
+      appendRenderable(v);
+      flush();
+    });
+    return {
+      doc, container, dispose, wait,
+      finish: (options: RenderSSROptions) => runWithOwner(owner, () => {
+        flush();
+        return finalizeSSRResult(doc, container, options);
+      }),
     };
-    appendRenderable(v);
-    flushSync();
-  });
-  return { container, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 
 function collectResources(models?: Record<string, Record<string, unknown>>): Resource<unknown>[] {
@@ -303,7 +243,8 @@ function finalizeSSRResult(
   const stateScript = stateJson
     ? `<script id="__KANSO_STATE__" type="application/json">${stateJson}</script>`
     : '';
-  const css = (options.includeBaseCss !== false ? BASE_CSS : '') + runtimeRules;
+  const css = (options.includeBaseCss !== false ? BASE_CSS : '') +
+    runtimeRules + Array.from(doc._kansoStyles.values()).join('\n');
   return { html, stateScript, css };
 }
 
@@ -318,56 +259,58 @@ export function renderSSR(
   viewInput: Renderable | (() => Renderable),
   options: RenderSSROptions = {}
 ): RenderSSRResult {
-  return withServerDOM((doc) => {
-    const { container, dispose } = mountIntoSSRDoc(doc, viewInput, options.provide);
-    try {
-      return finalizeSSRResult(doc, container, options);
-    } finally {
-      dispose();
-    }
-  });
+  const request = mountIntoSSRDoc(viewInput, options.provide);
+  try {
+    return request.finish(options);
+  } finally {
+    request.dispose();
+  }
 }
 
-/**
- * Concurrent-safe async SSR renderer: isolates `document` via AsyncLocalStorage,
- * injects request-scoped `provide` models, and awaits pending async `$resource` boundaries.
- */
 export async function renderSSRAsync(
   viewInput: Renderable | (() => Renderable),
   options: RenderSSROptions = {}
 ): Promise<RenderSSRResult> {
-  return withServerDOMAsync(async (doc) => {
-    const { container, dispose } = mountIntoSSRDoc(doc, viewInput, options.provide);
-    try {
-      const resources = collectResources(options.models);
-      if (resources.some((r) => r.status === 'loading')) {
-        const timeoutMs = options.timeoutMs ?? 5000;
-        await new Promise<void>((resolve) => {
-          let stopWatch: (() => void) | null = null;
-          const timer = setTimeout(() => {
-            stopWatch?.();
-            resolve();
-          }, timeoutMs);
-          createRoot((d) => {
-            stopWatch = d;
-            createEffect(() => {
-              if (resources.every((r) => r.status !== 'loading')) {
-                clearTimeout(timer);
-                queueMicrotask(() => {
-                  d();
-                  resolve();
-                });
-              }
-            });
-          });
-        });
-        flushSync();
-      }
-      return finalizeSSRResult(doc, container, options);
-    } finally {
-      dispose();
+  const request = mountIntoSSRDoc(viewInput, options.provide);
+  try {
+    const resources = collectResources(options.models);
+    if (resources.some(r => r.status === 'loading')) {
+      await request.wait(resources, options.timeoutMs ?? 5000);
     }
-  });
+    return request.finish(options);
+  } finally {
+    request.dispose();
+  }
+}
+
+// All chunks of a response share the emitted keys. Send late CSS outside
+// the replacement template, before its content becomes visible.
+function renderStreamPart(
+  view: Renderable | (() => Renderable),
+  bindings: ScopedBinding[] | undefined,
+  doc: SSRDocInstance,
+  emitted: Set<string>,
+  stream?: StreamDocContext
+) {
+  const before = stream?.seq;
+  const { container, dispose } = mountIntoSSRDoc(view, bindings, stream, doc);
+  try {
+    let css = '';
+    for (const [key, rule] of doc._kansoStyles) {
+      if (!emitted.has(key)) {
+        emitted.add(key);
+        css += rule;
+      }
+    }
+    doc._kansoStyles.clear();
+    const style = css ? `<style>${css.replace(/</g, '\\3c ')}</style>` : '';
+    return { style, html: container.childNodes.map(child => child.toHtml()).join('') };
+  } finally {
+    // A resource created by this chunk belongs to its owner. Disposing it
+    // here would abort the fetch before its boundary can render.
+    if (stream && stream.seq !== before) stream.onClose(dispose);
+    else dispose();
+  }
 }
 
 // Web-standard Streaming SSR (ReadableStream<Uint8Array>) for Node 18+, Cloudflare Workers, Edge
@@ -376,7 +319,9 @@ export function renderToStream(
   options: RenderSSROptions = {}
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
+  const doc = createSSRDocument();
   let idx = 0;
+  const emitted = new Set<string>();
 
   return new ReadableStream<Uint8Array>({
     pull(controller) {
@@ -384,11 +329,8 @@ export function renderToStream(
         controller.enqueue(encoder.encode(`<style id="__KANSO_CSS__">${BASE_CSS}</style>`));
       }
       if (idx < chunks.length) {
-        const html = renderToString(chunks[idx++], {
-          includeBaseCss: false,
-          provide: options.provide,
-        });
-        controller.enqueue(encoder.encode(html));
+        const { style, html } = renderStreamPart(chunks[idx++], options.provide, doc, emitted);
+        controller.enqueue(encoder.encode(style + html));
         return;
       }
       if (options.models) {
@@ -409,7 +351,8 @@ export interface AsyncBoundaryOptions<T> {
 }
 
 function toPromiseFromSource<T>(
-  source: Promise<T> | (() => Promise<T>) | Resource<T>
+  source: Promise<T> | (() => Promise<T>) | Resource<T>,
+  onClose?: StreamDocContext['onClose']
 ): { immediate?: { ok: true; data: T } | { ok: false; err: Error }; promise?: Promise<T> } {
   if (typeof source === 'function') {
     return { promise: source() };
@@ -423,7 +366,12 @@ function toPromiseFromSource<T>(
     return { immediate: { ok: false, err: res.error ?? new Error('Resource failed') } };
   return {
     promise: new Promise<T>((resolve, reject) => {
-      createRoot((dispose) => {
+      // This subscription outlives the shell owner. The stream disposes
+      // it on completion, timeout, cancellation or failure.
+      const watcher = createChildOwner(null);
+      const dispose = () => disposeOwner(watcher);
+      runWithOwner(watcher, () => {
+        onClose?.(dispose);
         createEffect(() => {
           if (res.status === 'ready') {
             queueMicrotask(dispose);
@@ -450,11 +398,12 @@ export function AsyncBoundary<T>(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
-      const currentDoc = (docStorage?.getStore() ?? syncActiveDoc) as SSRDocInstance | null;
+      const { document, Node } = _host();
+      const currentDoc = document as unknown as SSRDocInstance | undefined;
       const streamCtx = currentDoc?._streamCtx;
 
       if (streamCtx) {
-        const inspected = toPromiseFromSource(source);
+        const inspected = toPromiseFromSource(source, streamCtx.onClose);
         if (inspected.immediate) {
           const v = inspected.immediate.ok
             ? opts.render(inspected.immediate.data)
@@ -551,76 +500,74 @@ export function renderToStreamAsync(
   options: RenderSSROptions = {}
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
+  const doc = createSSRDocument();
+
+  const cleanup: Array<() => void> = [];
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    const errors: unknown[] = [];
+    for (const dispose of cleanup.splice(0)) {
+      try { dispose(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'SSR stream cleanup failed');
+  }
 
   return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      await ensureAsyncDocStorage();
-      const pending: Array<{ id: string; task: Promise<() => Renderable> }> = [];
+    cancel: close,
+    start(controller) {
+      const emitted = new Set<string>();
+      let remaining = 0;
 
-      const shellHtml = withServerDOM((doc) => {
-        const streamDoc = doc as SSRDocInstance;
-        streamDoc._streamCtx = {
-          seq: 0,
-          register(id, task) {
-            pending.push({ id, task });
-          },
-        };
-        const { container, dispose } = mountIntoSSRDoc(doc, viewInput, options.provide);
-        try {
-          return container.childNodes.map((c) => c.toHtml()).join('');
-        } finally {
-          dispose();
-          streamDoc._streamCtx = undefined;
+      function fail(error: unknown) {
+        if (closed) return;
+        try { close(); } catch (cleanupError) {
+          error = new AggregateError([error, cleanupError], 'SSR stream failed');
         }
-      });
-
-      let firstChunk = '';
-      if (options.includeBaseCss) {
-        firstChunk += `<style id="__KANSO_CSS__">${BASE_CSS}</style>`;
+        controller.error(error);
       }
-      firstChunk += shellHtml;
-      if (pending.length > 0) {
-        firstChunk += STREAM_SWAP_HELPER;
-      }
-      controller.enqueue(encoder.encode(firstChunk));
 
-      if (pending.length > 0) {
-        const timeoutMs = options.timeoutMs ?? 5000;
-        let closed = false;
-
-        await new Promise<void>((resolveAll) => {
-          let remaining = pending.length;
-          const timer = setTimeout(() => {
-            closed = true;
-            resolveAll();
-          }, timeoutMs);
-
-          for (const item of pending) {
-            item.task.then((renderResolved) => {
-              if (closed) return;
-              const resolvedHtml = renderToString(renderResolved, {
-                includeBaseCss: false,
-                provide: options.provide,
-              });
-              const tplId = `__kb_tpl_${item.id}`;
-              const chunk = `<template id="${tplId}">${resolvedHtml}</template><script>$KB(${JSON.stringify(item.id)},${JSON.stringify(tplId)})</script>`;
-              controller.enqueue(encoder.encode(chunk));
-              if (--remaining === 0) {
-                clearTimeout(timer);
-                resolveAll();
-              }
-            });
+      function finish() {
+        if (closed) return;
+        try {
+          if (options.models) {
+            const json = serializeState(dehydrateModels(options.models));
+            controller.enqueue(encoder.encode(`<script id="__KANSO_STATE__" type="application/json">${json}</script>`));
           }
-        });
+          close();
+          controller.close();
+        } catch (error) {
+          if (closed) controller.error(error);
+          else fail(error);
+        }
       }
 
-      if (options.models) {
-        const json = serializeState(dehydrateModels(options.models));
-        controller.enqueue(
-          encoder.encode(`<script id="__KANSO_STATE__" type="application/json">${json}</script>`)
-        );
-      }
-      controller.close();
+      const stream: StreamDocContext = {
+        seq: 0,
+        onClose: dispose => cleanup.push(dispose),
+        register(id, task) {
+          remaining++;
+          task.then(renderResolved => {
+            if (closed) return;
+            // Nested boundaries register on the same request and share its CSS.
+            const { style, html } = renderStreamPart(renderResolved, options.provide, doc, emitted, stream);
+            const tplId = `__kb_tpl_${id}`;
+            const chunk = `${style}<template id="${tplId}">${html}</template><script>$KB(${JSON.stringify(id)},${JSON.stringify(tplId)})</script>`;
+            controller.enqueue(encoder.encode(chunk));
+            if (--remaining === 0) finish();
+          }).catch(fail);
+        },
+      };
+
+      try {
+        const shell = renderStreamPart(viewInput, options.provide, doc, emitted, stream);
+        const base = options.includeBaseCss ? `<style id="__KANSO_CSS__">${BASE_CSS}</style>` : '';
+        controller.enqueue(encoder.encode(base + shell.style + shell.html + (remaining ? STREAM_SWAP_HELPER : '')));
+        if (!remaining) return finish();
+        const timer = setTimeout(finish, options.timeoutMs ?? 5000);
+        cleanup.push(() => clearTimeout(timer));
+      } catch (error) { fail(error); }
     },
   });
 }
@@ -637,6 +584,7 @@ export function Island(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
+      const { document, Node } = _host();
       const host = document.createElement('div');
       host.setAttribute('data-kanso-island', name);
       if (opts.props) {
@@ -667,12 +615,7 @@ export function hydrate(
   if (!firstServerNode) {
     return mount(viewInput, container);
   }
-  _hyd(firstServerNode);
-  try {
-    return mount(viewInput, container);
-  } finally {
-    _hyd(null);
-  }
+  return _hyd(firstServerNode, () => mount(viewInput, container));
 }
 
 export type HydrationStrategy = 'eager' | 'visible' | 'interaction';

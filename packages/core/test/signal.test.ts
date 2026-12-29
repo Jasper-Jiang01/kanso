@@ -146,3 +146,58 @@ describe('Push-Pull Glitch-Free Signal Kernel', () => {
     }).toThrow(/loop/i);
   });
 });
+
+describe('effect queue recovery', () => {
+  it.each([1001, 10000])('flushes %i independent subscribers twice without detecting a loop', (n) => {
+    createRoot(dispose => {
+      const source = createSignal(0);
+      const values = new Uint8Array(n);
+      try {
+        for (let i = 0; i < n; i++) createEffect(() => { values[i] += source(); });
+        for (const step of [1, 2]) {
+          batch(() => source.set(step));
+          expect(values.every(v => v === (step === 1 ? 1 : 3))).toBe(true);
+        }
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  it('releases queued effects after a genuine feedback loop is stopped', () => {
+    createRoot(dispose => {
+      const value = createSignal(0);
+      let loop = false;
+      let seen = 0;
+      try {
+        createEffect(() => {
+          seen = value();
+          if (loop) value.set(seen + 1);
+        });
+        loop = true;
+        expect(() => batch(() => value.set(1))).toThrow(/loop/);
+        loop = false;
+        batch(() => value.set(-1));
+        expect(seen).toBe(-1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  it('can schedule a failed effect and its siblings again after a thrown batch', () => {
+    createRoot(dispose => {
+      const x = createSignal(0);
+      const seen: number[] = [];
+      try {
+        createEffect(() => { if (x() === 1) throw Error('boom'); });
+        createEffect(() => { seen.push(x()); });
+        expect(() => batch(() => x.set(1))).toThrow('boom');
+        batch(() => x.set(2));
+        expect(seen.at(-1)).toBe(2);
+      } finally {
+        dispose();
+      }
+    });
+  });
+});

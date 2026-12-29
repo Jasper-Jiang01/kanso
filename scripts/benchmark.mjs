@@ -74,7 +74,7 @@ console.log('==============================================================');
   });
 }
 
-// 2. Compiled _tpl 1,000-Row Mount + O(1) Single-Row Update + LIS Reverse
+// 2. Compiled _tpl 1,000-Row Mount + Array Replacement + LIS Reverse
 {
   const rowTpl = _tpl('<div class="_row"><p class="_text"> </p><span class="_badge"> </span></div>');
   const makeRows = (n) =>
@@ -103,7 +103,7 @@ console.log('==============================================================');
     `2. Compiled _tpl 1,000-Row Mount      : ${fmt(dtMount).padStart(10)} | DOM rows=${host.children.length}`
   );
 
-  // O(1) single-row mutation inside 1,000-row list (average over 200 updates)
+  // Copy and replace the full array, with one changed row (average over 200 updates)
   const M = 200;
   const cur = rowsSig();
   const tPatch0 = performance.now();
@@ -115,7 +115,7 @@ console.log('==============================================================');
   }
   const dtPatchAvg = (performance.now() - tPatch0) / M;
   console.log(
-    `3. Single-Row O(1) Patch (in 1k list) : ${fmt(dtPatchAvg).padStart(10)} / update`
+    `3. Array Copy + Replace (1k rows)     : ${fmt(dtPatchAvg).padStart(10)} / update`
   );
 
   // 1,000-row full reverse via LIS (0 DOM node recreations)

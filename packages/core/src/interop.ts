@@ -1,4 +1,6 @@
+import { trackInput } from './reactive-object.js';
 import {
+  _host,
   _setEx,
   batch,
   createChildOwner,
@@ -21,8 +23,8 @@ import {
   type RenderableObject,
 } from './dom.js';
 
-export const RawHTML = (factory: () => Node): RenderableObject => ({
-  [RENDER_SYMBOL]: factory,
+export const RawHTML = (factory: (document: Document) => Node): RenderableObject => ({
+  [RENDER_SYMBOL]: () => factory(_host().document),
 });
 
 export function Catch(
@@ -113,10 +115,11 @@ export function Portal(
 ): RenderableObject {
   return {
     [RENDER_SYMBOL]() {
+      const { document } = _host();
       const anchor = document.createComment('k-portal');
       const host =
         typeof target === 'string'
-          ? document.querySelector(target) ?? document.body
+          ? document.querySelector?.(target) ?? document.body
           : target;
       const portalOwner = createChildOwner();
       const nodes = runWithOwner(portalOwner, () => toNodes(content()));
@@ -182,6 +185,7 @@ export function _use<El extends HTMLElement, Opts>(
       let first = true;
       createEffect(() => {
         const val = getOptions();
+        trackInput(val);
         if (first) {
           first = false;
           return;

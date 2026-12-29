@@ -1,4 +1,6 @@
+import { createHydration } from './hydration.js';
 import {
+  _host,
   _ex,
   createChildOwner,
   createEffect,
@@ -31,46 +33,54 @@ export type Renderable =
 
 const composingSet = new WeakSet<Element>();
 
-// Minimal non-destructive hydration cursor (null during normal client mount & SSR)
-let hCur: Node | null = null;
-export const _getH = (): Node | null => hCur;
-export const _setH = (n: Node | null): Node | null => {
-  const p = hCur;
-  hCur = n;
-  return p;
+let hydration: ReturnType<typeof createHydration> | undefined;
+export const _getH = () => hydration?.cursor ?? null;
+export const _setH = (n: Node | null) => {
+  if (hydration) hydration.cursor = n;
 };
-export const _hyd = _setH;
+// Keep the original cursor setter available for previously built SSR clients.
+export function _hyd(first: Node | null): Node | null;
+export function _hyd<T>(first: Node, fn: () => T): T;
+export function _hyd<T>(first: Node | null, fn?: () => T): T | Node | null {
+  const previous = hydration;
+  hydration = first ? createHydration(first) : undefined;
+  if (!fn) return previous?.cursor ?? null;
+  try {
+    return fn();
+  } finally {
+    hydration = previous;
+  }
+}
 
 export function _tpl(html: string): () => Node {
-  let d: unknown, c: Node;
+  // Do not retain another request's document through a module-level factory.
+  const cache = new WeakMap<Document, Node>();
   return () => {
-    if (hCur && hCur.nodeType === 1) {
-      const el = hCur;
-      hCur = el.nextSibling;
-      return el;
-    }
-    if (d !== document) {
-      d = document;
+    const { document } = _host();
+    let c = cache.get(document);
+    if (!c) {
       const t = document.createElement('template');
       t.innerHTML = html;
-      c = t.content.firstChild!;
+      cache.set(document, c = t.content.firstChild!);
     }
-    return c.cloneNode(true);
+    return hydration?.take(c) ?? c.cloneNode(true);
   };
 }
 
 export function _walk(root: Node, path: number[]): Node {
   let cur = root;
-  for (let i = 0; i < path.length; i++)
-    cur = cur.childNodes[path[i]] || cur.appendChild(document.createTextNode(''));
+  for (const index of path) {
+    const children = hydration?.children(cur) ?? cur.childNodes;
+    cur = children[index] || cur.appendChild(_host().document.createTextNode(''));
+  }
   return cur;
 }
 
+const read = <T>(value: T | (() => T)): T =>
+  typeof value === 'function' ? (value as () => T)() : value;
+
 const bind = (g: () => unknown, fn: (v: unknown) => void): void => {
-  createEffect(() => {
-    const r = g();
-    fn(typeof r === 'function' ? (r as () => unknown)() : r);
-  });
+  createEffect(() => fn(read(g())));
 };
 
 export const _text = (n: Text, g: () => unknown): void =>
@@ -104,12 +114,12 @@ export const _style = (el: HTMLElement, prop: string, g: () => string): void =>
       : ((el.style as unknown as Record<string, string>)[prop] = String(v))
   );
 
-let rDoc: unknown;
+type DelegatedElement = Node & { _kc?: EventListener; disabled?: boolean };
 const hClick = (e: Event & { _k?: 1 }) => {
   if (!e._k) {
     e._k = 1;
     for (
-      let n = e.target as (Node & { _kc?: EventListener; disabled?: boolean }) | null;
+      let n = e.target as DelegatedElement | null;
       n;
       n = n.parentNode
     )
@@ -118,10 +128,9 @@ const hClick = (e: Event & { _k?: 1 }) => {
 };
 
 export const _on = (el: Element, ev: string, fn: EventListener): void => {
-  const t = el as Element & { _kc?: EventListener };
-  if (ev === 'click' && !t._kc) {
-    if (rDoc !== document) (rDoc = document).addEventListener?.(ev, hClick);
-    t._kc = fn;
+  if (ev === 'click' && !(el as DelegatedElement)._kc) {
+    _host().document.addEventListener?.(ev, hClick);
+    (el as DelegatedElement)._kc = fn;
   } else {
     el.addEventListener(ev, fn);
     onCleanup(() => el.removeEventListener(ev, fn));
@@ -129,50 +138,41 @@ export const _on = (el: Element, ev: string, fn: EventListener): void => {
 };
 
 export const _input = (el: Element, fn: (value: string, e: Event) => void): void => {
-  const inp = el as HTMLInputElement;
   _on(el, 'compositionstart', () => composingSet.add(el));
   _on(el, 'compositionend', (e) => {
-    if (composingSet.delete(el)) fn(inp.value, e);
+    if (composingSet.delete(el)) fn((el as HTMLInputElement).value, e);
   });
   _on(el, 'input', (e) => {
-    if (!composingSet.has(el) && !(e as InputEvent).isComposing) fn(inp.value, e);
+    if (!composingSet.has(el) && !(e as InputEvent).isComposing) fn((el as HTMLInputElement).value, e);
   });
 };
 
 export function toNodes(v: Renderable): Node[] {
   if (v == null || typeof v === 'boolean') return [];
-  if (v instanceof Node) return v.nodeType === 11 ? [...v.childNodes] : [v];
+  if (v instanceof _host().Node) return v.nodeType === 11 ? hydration?.children(v) ?? [...v.childNodes] : [v];
   if (Array.isArray(v)) return v.flatMap(toNodes);
   if (typeof v === 'object' && RENDER_SYMBOL in v) return toNodes(v[RENDER_SYMBOL]());
-  return [document.createTextNode(String(v))];
+  return [_host().document.createTextNode(String(v))];
 }
 
 const rm = (n: Node) => n.parentNode?.removeChild(n);
-const cmt = () => document.createComment('');
+const cmt = () => _host().document.createComment('');
 
 const ins = (p: Node | null, nodes: Node[], a: Node) => {
-  if (p) for (let i = 0; i < nodes.length; i++) p.insertBefore(nodes[i], a);
+  if (!p) return;
+  if (hydration) return hydration.insert(p, nodes, a);
+  for (const n of nodes) p.insertBefore(n, a);
 };
 
 export const _fragAnchor = () => {
-  const f = document.createDocumentFragment();
+  const f = _host().document.createDocumentFragment();
   return [f, f.appendChild(cmt())] as const;
 };
 
-const noH = <T>(fn: () => T): T => {
-  const s = hCur;
-  hCur = null;
-  try {
-    return fn();
-  } finally {
-    hCur = s;
-  }
-};
-
-const leaveNodes = (o: Owner | null, list: Node[], imm?: boolean) => {
-  const snap = !imm && o && _ex ? list.slice() : null;
-  const deferred = snap && _ex!(o!, () => snap.forEach(rm));
-  if (o) disposeOwner(o);
+const leaveNodes = (o: Owner, list: Node[], imm?: boolean) => {
+  // Each mount owns its array. Replacement assigns a new array.
+  const deferred = !imm && _ex?.(o, () => list.forEach(rm));
+  disposeOwner(o);
   if (!deferred) list.forEach(rm);
 };
 
@@ -180,36 +180,39 @@ export function _createSwapper(anchor: Comment) {
   let o: Owner | null = null,
     nodes: Node[] = [];
   const clear = (imm?: boolean) => {
-    if (o || nodes.length) leaveNodes(o, nodes, imm);
+    if (o) leaveNodes(o, nodes, imm);
     o = null;
     nodes = [];
   };
   onCleanup(() => clear(true));
   return (fn?: () => Renderable, eh?: (err: Error) => void) => {
     clear();
-    if (fn)
-      noH(() => {
-        let bad = 0;
-        o = createChildOwner(undefined, eh && ((e) => ((bad = 1), clear(true), eh(e))));
-        try {
-          const b = runWithOwner(o, () => toNodes(fn()));
-          if (!bad) ins(anchor.parentNode, (nodes = b), anchor);
-        } catch (err) {
-          const c = o;
-          if (!eh) clear(true);
-          handleError(err, c);
-        }
-      });
+    if (fn) {
+      // A caught error clears the owner before the render returns.
+      o = createChildOwner(undefined, eh && ((e) => (clear(true), eh(e))));
+      try {
+        const b = runWithOwner(o, () => toNodes(fn()));
+        if (o) ins(anchor.parentNode, (nodes = b), anchor);
+      } catch (err) {
+        const c = o;
+        if (!eh) clear(true);
+        handleError(err, c);
+      }
+    }
   };
 }
 
-export function _mount(anchor: Comment, value: Renderable | (() => Renderable)): void {
-  if (typeof value === 'function') {
-    const swap = _createSwapper(anchor);
-    createEffect(() => swap(value));
-  } else {
-    noH(() => ins(anchor.parentNode, toNodes(value), anchor));
-  }
+export function _mount(anchor: Comment, value: Renderable | (() => Renderable), lazy = false): void {
+  const render = () => {
+    // Generated children must be evaluated with the slot's own cursor.
+    const child = lazy ? (value as () => Renderable)() : value;
+    if (typeof child === 'function') {
+      const swap = _createSwapper(anchor);
+      createEffect(() => swap(child));
+    } else ins(anchor.parentNode, toNodes(child), anchor);
+  };
+  if (hydration) hydration.slot(anchor, render);
+  else render();
 }
 
 export interface ResourceBranches<T> {
@@ -237,7 +240,7 @@ export function Match<T>(
       createEffect(() => {
         if (typeof src !== 'object') {
           const b = br as BooleanBranches,
-            fn = (typeof src === 'function' ? src() : src) ? b.then : b.else;
+            fn = read(src) ? b.then : b.else;
           if (fn !== prev) swap((prev = fn) as (() => Renderable) | undefined);
         } else {
           const b = br as ResourceBranches<T>,
@@ -265,17 +268,15 @@ function computeLIS(a: Int32Array): number[] {
       const m = (lo + hi) >> 1;
       a[r[m]] < v ? (lo = m + 1) : (hi = m);
     }
-    if (lo === r.length || v < a[r[lo]]) {
-      if (lo) p[i] = r[lo - 1];
-      r[lo] = i;
-    }
+    // lo is already the lower bound; ties can use the newest predecessor.
+    if (lo) p[i] = r[lo - 1];
+    r[lo] = i;
   }
   for (let k = r.length, l = r[k - 1]; k--; l = p[l]) r[k] = l;
   return r;
 }
 
 interface ListEntry<T> {
-  k: string | number;
   o: Owner;
   n: Node[];
   x: Signal<T>;
@@ -303,58 +304,57 @@ export function List<T>(
   return {
     [RENDER_SYMBOL]() {
       const [frag, anchor] = _fragAnchor();
-      let old: ListEntry<T>[] = [];
-      let oldMap = new Map<string | number, ListEntry<T>>();
-      const drop = (e: ListEntry<T>, imm?: boolean) => leaveNodes(e.o, e.n, imm);
+      let oldMap = new Map<PropertyKey, ListEntry<T>>();
 
       createEffect(() => {
-        const items = typeof itemsFn === 'function' ? itemsFn() : itemsFn;
+        const items = read(itemsFn);
         const parent = anchor.parentNode!;
         const len = items.length;
         const next = new Array<ListEntry<T>>(len);
-        const nextMap = new Map<string | number, ListEntry<T>>();
+        const nextMap = new Map<PropertyKey, ListEntry<T>>();
         const map = new Int32Array(len);
 
-        noH(() => {
-          for (let i = 0; i < len; i++) {
-            const item = items[i];
-            const k = keyFn(item, i);
-            let e = oldMap.get(k);
-            if (e) {
-              e.x.set(item);
-              e.i.set(i);
-              map[i] = e.j;
-            } else {
-              const o = createChildOwner();
-              const x = createSignal(item);
-              const idx = createSignal(i);
-              const px = _itemProxy(x);
-              const built = runWithOwner(o, () => toNodes(renderItem(px, idx)));
-              const n = built.length ? built : [cmt()];
-              e = { k, o, n, x, i: idx, j: i };
-              map[i] = -1;
-            }
-            e.j = i;
-            next[i] = e;
-            nextMap.set(k, e);
+        for (let i = 0; i < len; i++) {
+          const item = items[i];
+          // Duplicate keys cannot be reused safely. Keep the extra owner
+          // addressable for disposal instead of overwriting the first row.
+          let k: PropertyKey = keyFn(item, i);
+          if (nextMap.has(k)) k = Symbol();
+          let e = oldMap.get(k);
+          if (e) {
+            e.x.set(item);
+            e.i.set(i);
+            map[i] = e.j;
+          } else {
+            const o = createChildOwner();
+            const x = createSignal(item);
+            const idx = createSignal(i);
+            const built = runWithOwner(o, () => toNodes(renderItem(_itemProxy(x), idx)));
+            if (!built.length) built.push(cmt());
+            e = { o, n: built, x, i: idx, j: i };
+            map[i] = -1;
           }
-        });
+          e.j = i;
+          next[i] = e;
+          nextMap.set(k, e);
+        }
 
-        for (const e of old) if (!nextMap.has(e.k)) drop(e);
+        // The map already preserves the previous render order.
+        oldMap.forEach((entry, key) => {
+          if (!nextMap.has(key)) leaveNodes(entry.o, entry.n);
+        });
 
         const lis = computeLIS(map);
         for (let i = len - 1, li = lis.length - 1, ref: Node = anchor; i >= 0; i--) {
           const e = next[i];
-          if (map[i] >= 0 && li >= 0 && i === lis[li]) li--;
+          if (i === lis[li]) li--;
           else ins(parent, e.n, ref);
           ref = e.n[0];
         }
-        old = next;
         oldMap = nextMap;
       });
 
-      onCleanup(() => old.forEach((e) => drop(e, true)));
-
+      onCleanup(() => oldMap.forEach((e) => leaveNodes(e.o, e.n, true)));
       return frag;
     },
   };
@@ -369,14 +369,14 @@ export function view<M>(mOrFn: M | (() => Renderable), render?: (m: M) => Render
         toNodes(render ? render(mOrFn as M) : (mOrFn as () => Renderable)())
       );
       if (nodes.length === 1) return nodes[0];
-      const f = document.createDocumentFragment();
+      const f = _host().document.createDocumentFragment();
       f.append(...nodes);
       return f;
     },
   });
 }
 
-type HmrElement = Element & { _kd?: () => void; _ke?: 1 };
+type HmrElement = Element & { _kd?: () => void };
 
 export function mount(
   viewInput: Renderable | (() => Renderable),
@@ -384,10 +384,12 @@ export function mount(
 ): () => void {
   const host = container as HmrElement;
   host._kd?.();
-  if (!host.isConnected && !host._ke) ((host._ke = 1), host.addEventListener('click', hClick));
+  // EventTarget deduplicates the same listener and capture flag.
+  if (!host.isConnected) host.addEventListener('click', hClick);
   return (host._kd = createRoot((dispose) => {
     const fn = () => (host._kd === fn && (host._kd = undefined), dispose());
-    const nodes = toNodes(typeof viewInput === 'function' ? viewInput() : viewInput);
+    const nodes = toNodes(read(viewInput));
+    hydration?.finish(container, nodes);
     nodes.forEach((n) => n.parentNode !== container && container.appendChild(n));
     onCleanup(() => nodes.forEach(rm));
     return fn;

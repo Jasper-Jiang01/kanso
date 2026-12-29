@@ -1,8 +1,9 @@
+import { prepareConstants, type ModuleEvaluator } from './modules.js';
+import type { AstNode } from './bindings.js';
 import { parseSync } from 'oxc-parser';
 import type { AtomicCssSheet } from './css.js';
 import {
   compileKansoCore,
-  extractModuleConstantsCore,
   type CompileOptions,
   type CompileResult,
   type CompileStats,
@@ -18,11 +19,18 @@ export type {
   StaticConstValue,
 };
 
+export function prepareModuleConstants(code: string, id = 'module.ts'): ModuleEvaluator {
+  const parsed = parseSync(id, code);
+  return parsed.errors.length ? Object.assign(() => ({}), { view: () => undefined })
+    : prepareConstants(parsed.program as AstNode, id, code);
+}
+
 export function extractModuleConstants(
   code: string,
-  id = 'module.ts'
+  id = 'module.ts',
+  resolve?: CompileOptions['resolveImportedConsts']
 ): Record<string, StaticConstValue> {
-  return extractModuleConstantsCore(code, id, (fileId, src) => parseSync(fileId, src));
+  return { ...prepareModuleConstants(code, id)(resolve) };
 }
 
 export function compileKanso(

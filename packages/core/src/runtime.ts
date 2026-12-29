@@ -2,6 +2,7 @@
 // Strictly contains the Push-Pull Signal kernel and DOM projection runtime.
 
 export {
+  _host,
   createSignal,
   createDerived,
   createEffect,
